@@ -1,0 +1,3034 @@
+{
+  "openapi": "3.0.0",
+  "info": {
+    "title": "Mazaya Reservation & Branding API (v1)",
+    "version": "1.2.0",
+    "description": "Dokumentasi Interaktif & Pengujian REST API Sistem Reservasi & Branding Restoran Mazaya (E01-E56)"
+  },
+  "servers": [
+    {
+      "url": "http://localhost:5000"
+    }
+  ],
+  "paths": {
+    "/api/health": {
+      "get": {
+        "description": "",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/auth/register": {
+      "post": {
+        "tags": [
+          "Auth (E01-E05)"
+        ],
+        "summary": "E01: Registrasi pelanggan baru (role otomatis Customer, bcrypt cost 12)",
+        "description": "",
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        },
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegisterRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/login": {
+      "post": {
+        "tags": [
+          "Auth (E01-E05)"
+        ],
+        "summary": "E02: Login semua role (JWT 24 jam / 30 hari Ingat Saya, lockout 3x gagal)",
+        "description": "",
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        },
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/password/forgot": {
+      "post": {
+        "tags": [
+          "Auth (E01-E05)"
+        ],
+        "summary": "E04: Minta tautan reset password (respons selalu netral)",
+        "description": "",
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        },
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ForgotPasswordRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/password/reset": {
+      "post": {
+        "tags": [
+          "Auth (E01-E05)"
+        ],
+        "summary": "E05: Atur ulang password menggunakan token reset",
+        "description": "",
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        },
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResetPasswordRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/logout": {
+      "post": {
+        "tags": [
+          "Auth (E01-E05)"
+        ],
+        "summary": "E03: Logout (blacklist token JWT & catat audit log)",
+        "description": "",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/auth/me": {
+      "get": {
+        "tags": [
+          "Auth (E01-E05)"
+        ],
+        "summary": "Ambil profil akun yang sedang login",
+        "description": "",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/auth/profile": {
+      "put": {
+        "tags": [
+          "Auth (E01-E05)"
+        ],
+        "summary": "Perbarui profil akun yang sedang login",
+        "description": "",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateProfileRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/users/": {
+      "get": {
+        "tags": [
+          "User Management (Manajer)"
+        ],
+        "summary": "Daftar seluruh akun pengguna (Khusus Manajer)",
+        "description": "",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "role",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "include_inactive",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "User Management (Manajer)"
+        ],
+        "summary": "Buat akun staff/pengguna baru (Khusus Manajer)",
+        "description": "",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateUserRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/users/{id}": {
+      "get": {
+        "tags": [
+          "User Management (Manajer)"
+        ],
+        "summary": "Detail 1 akun pengguna (Khusus Manajer)",
+        "description": "",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "User Management (Manajer)"
+        ],
+        "summary": "Perbarui data/role/status pengguna (Khusus Manajer)",
+        "description": "",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateUserRequest"
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "User Management (Manajer)"
+        ],
+        "summary": "Nonaktifkan (soft delete) akun pengguna (Khusus Manajer)",
+        "description": "",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/public/restaurant": {
+      "get": {
+        "tags": [
+          "Restaurant"
+        ],
+        "summary": "E06: Ambil profil, lokasi, fasilitas, FAQ, kontak, dan jam operasional restoran",
+        "description": "",
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/public/menus": {
+      "get": {
+        "tags": [
+          "Menu"
+        ],
+        "summary": "E07: Ambil daftar menu publik (filter kategori, pencarian, pagination)",
+        "description": "",
+        "parameters": [
+          {
+            "name": "kategori",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/menus": {
+      "get": {
+        "tags": [
+          "Menu"
+        ],
+        "summary": "E21: Daftar menu pre-order + ketersediaan + rekomendasi alternatif (DP harus Terkonfirmasi)",
+        "description": "",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "reservasi_id",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kategori",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/admin/menus": {
+      "get": {
+        "tags": [
+          "Menu"
+        ],
+        "summary": "E34: Daftar menu admin dengan filter & pagination",
+        "description": "",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kategori",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tersedia",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "include_inactive",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Menu"
+        ],
+        "summary": "E35: Tambah menu baru + catat audit log",
+        "description": "",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateMenuRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/menus/{id}": {
+      "patch": {
+        "tags": [
+          "Menu"
+        ],
+        "summary": "E36: Ubah data menu / harga / ketersediaan + catat audit log",
+        "description": "",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateMenuRequest"
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Menu"
+        ],
+        "summary": "E37: Nonaktifkan (soft delete) menu + catat audit log",
+        "description": "",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/public/promotions": {
+      "get": {
+        "tags": [
+          "Promosi"
+        ],
+        "summary": "E08: Ambil daftar promosi & event aktif dalam periode tayang",
+        "description": "",
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/admin/promotions": {
+      "get": {
+        "tags": [
+          "Promosi"
+        ],
+        "summary": "E38: Daftar promosi & event (Admin/Manajer)",
+        "description": "",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "aktif",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Promosi"
+        ],
+        "summary": "E39: Tambah promosi/event baru + catat audit log",
+        "description": "",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreatePromotionRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/promotions/{id}": {
+      "patch": {
+        "tags": [
+          "Promosi"
+        ],
+        "summary": "E40: Ubah / nonaktifkan promosi/event + catat audit log",
+        "description": "",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdatePromotionRequest"
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Promosi"
+        ],
+        "summary": "E41: Hapus promosi/event + catat audit log",
+        "description": "",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/blocks/availability": {
+      "get": {
+        "tags": [
+          "Blok Meja"
+        ],
+        "summary": "E10: Denah blok meja beserta status ketersediaan (kosong/terisi/ditahan) pada jadwal terpilih",
+        "description": "",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "jadwal",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/admin/blocks": {
+      "get": {
+        "tags": [
+          "Blok Meja"
+        ],
+        "summary": "E30: Daftar blok meja beserta status terkunci (Admin/Manajer)",
+        "description": "",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "include_inactive",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Blok Meja"
+        ],
+        "summary": "E31: Tambah blok meja baru + catat audit log",
+        "description": "",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateBlockRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/blocks/{id}": {
+      "patch": {
+        "tags": [
+          "Blok Meja"
+        ],
+        "summary": "E32: Ubah data blok meja / nominal DP / ketersediaan + catat audit log",
+        "description": "",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateBlockRequest"
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Blok Meja"
+        ],
+        "summary": "E33: Hapus (soft delete) blok meja + catat audit log",
+        "description": "",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/ingredient-receipts": {
+      "get": {
+        "tags": [
+          "Stok & Bahan Masuk"
+        ],
+        "summary": "E42: Riwayat bahan masuk dan sisa stok tercatat (Admin/Inventaris/Manajer)",
+        "description": "",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tanggal_dari",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tanggal_sampai",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "nama_bahan",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Stok & Bahan Masuk"
+        ],
+        "summary": "E43: Catat bahan masuk baru / tambah stok + catat audit log",
+        "description": "",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateIngredientReceiptRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/inventory/stocks": {
+      "get": {
+        "tags": [
+          "Stok & Bahan Masuk"
+        ],
+        "summary": "E44: Daftar catatan stok gudang (Petugas Inventaris/Admin/Manajer)",
+        "description": "",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "nama_bahan",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/inventory/stocks/{id}": {
+      "patch": {
+        "tags": [
+          "Stok & Bahan Masuk"
+        ],
+        "summary": "E45: Perbarui jumlah stok gudang (>= 0) + catat audit log",
+        "description": "",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateStockQuantityRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/reservations/service-options": {
+      "get": {
+        "tags": [
+          "Reservasi"
+        ],
+        "summary": "E09: Pilihan layanan (Reguler/Khusus) dan kontak WhatsApp Admin",
+        "description": "",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/reservations": {
+      "post": {
+        "tags": [
+          "Reservasi"
+        ],
+        "summary": "E11: Buat reservasi reguler secara atomik & tahan blok selama 10 menit",
+        "description": "",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateRegularReservationRequest"
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "Reservasi"
+        ],
+        "summary": "E12: Daftar reservasi milik Customer sendiri + tombol aksi tersedia",
+        "description": "",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/reservations/{id}/receipt": {
+      "get": {
+        "tags": [
+          "Reservasi"
+        ],
+        "summary": "E14: Lihat E-Receipt reservasi (hanya status Terkonfirmasi atau Selesai)",
+        "description": "",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/reservations/{id}": {
+      "get": {
+        "tags": [
+          "Reservasi"
+        ],
+        "summary": "E13: Detail reservasi milik sendiri (blok, pembayaran, pesanan, riwayat)",
+        "description": "",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/admin/reservations/history": {
+      "get": {
+        "tags": [
+          "Reservasi"
+        ],
+        "summary": "E27: Riwayat reservasi selesai/dibatalkan diurutkan terbaru ke terlama (Admin/Manajer)",
+        "description": "",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tanggal",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "nama_pelanggan",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/admin/reservations/special": {
+      "post": {
+        "tags": [
+          "Reservasi"
+        ],
+        "summary": "E29: Input reservasi layanan khusus oleh Admin (hasil diskusi WhatsApp)",
+        "description": "",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateSpecialReservationRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/reservations": {
+      "get": {
+        "tags": [
+          "Reservasi"
+        ],
+        "summary": "E26: Daftar reservasi berjalan diurutkan dari tanggal terdekat (Admin/Manajer)",
+        "description": "",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tanggal",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "nama_pelanggan",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/admin/reservations/{id}": {
+      "get": {
+        "tags": [
+          "Reservasi"
+        ],
+        "summary": "E28: Detail lengkap reservasi + pesanan menu dapur + pembayaran (Admin/Manajer)",
+        "description": "",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/reservations/{id}/payments": {
+      "post": {
+        "tags": [
+          "Pembayaran (E15-E20)"
+        ],
+        "summary": "E15: Mulai pembayaran DP atau Pelunasan via Midtrans Virtual Account (10 menit)",
+        "description": "",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreatePaymentRequest"
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "Pembayaran (E15-E20)"
+        ],
+        "summary": "E16: Cek status pembayaran DP dan Pelunasan pada reservasi",
+        "description": "",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "jenis",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/reservations/{id}/payments/proof": {
+      "post": {
+        "tags": [
+          "Pembayaran (E15-E20)"
+        ],
+        "summary": "E18: Unggah bukti transfer manual (jalur cadangan, JPG/PNG maks 10 MB)",
+        "description": "",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "jenis",
+                  "berkas_bukti"
+                ],
+                "properties": {
+                  "jenis": {
+                    "type": "string",
+                    "enum": [
+                      "DP",
+                      "Pelunasan"
+                    ],
+                    "example": "DP"
+                  },
+                  "berkas_bukti": {
+                    "type": "string",
+                    "format": "binary"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/payments/gateway/callback": {
+      "post": {
+        "tags": [
+          "Pembayaran (E15-E20)"
+        ],
+        "summary": "E17: Webhook / HTTP Notification dari Midtrans (verifikasi signature_key SHA-512)",
+        "description": "",
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        },
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MidtransCallbackRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/payments": {
+      "get": {
+        "tags": [
+          "Pembayaran (E15-E20)"
+        ],
+        "summary": "E19: Daftar pembayaran menunggu verifikasi manual (Admin/Manajer)",
+        "description": "",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/admin/payments/{id}/verification": {
+      "post": {
+        "tags": [
+          "Pembayaran (E15-E20)"
+        ],
+        "summary": "E20: Setujui atau tolak bukti transfer manual (Admin/Manajer)",
+        "description": "",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifyManualPaymentRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/reservations/{id}/orders": {
+      "post": {
+        "tags": [
+          "Pesanan Menu (E22-E23, E55-E56)"
+        ],
+        "summary": "E22: Kirim pesanan menu pre-order katalog & menu request (maks H-1)",
+        "description": "",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateReservationOrdersRequest"
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "Pesanan Menu (E22-E23, E55-E56)"
+        ],
+        "summary": "E23: Lihat daftar pesanan pre-order dan estimasi total pada reservasi",
+        "description": "",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/admin/menu-requests": {
+      "get": {
+        "tags": [
+          "Pesanan Menu (E22-E23, E55-E56)"
+        ],
+        "summary": "E55: Daftar menu request yang diajukan Customer (Admin/Manajer)",
+        "description": "",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/admin/menu-requests/{id}/decision": {
+      "patch": {
+        "tags": [
+          "Pesanan Menu (E22-E23, E55-E56)"
+        ],
+        "summary": "E56: Admin terima (set harga satuan) atau tolak menu request",
+        "description": "",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecideMenuRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/reservations/{id}/review-eligibility": {
+      "get": {
+        "tags": [
+          "Ulasan & Rating (E24-E25, E50)"
+        ],
+        "summary": "E24: Cek apakah reservasi sudah memenuhi syarat memberikan rating & ulasan",
+        "description": "",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/reservations/{id}/reviews": {
+      "post": {
+        "tags": [
+          "Ulasan & Rating (E24-E25, E50)"
+        ],
+        "summary": "E25: Kirim rating (1-5) dan komentar ulasan untuk reservasi yang selesai",
+        "description": "",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmitReviewRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/manager/reviews": {
+      "get": {
+        "tags": [
+          "Ulasan & Rating (E24-E25, E50)"
+        ],
+        "summary": "E50: Daftar rating & ulasan pelanggan beserta skor rata-rata (Khusus Manajer)",
+        "description": "",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "skor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tanggal_dari",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tanggal_sampai",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/audit-logs": {
+      "get": {
+        "tags": [
+          "Audit Log (E46-E47, E54)"
+        ],
+        "summary": "E46: Daftar audit log perubahan data (Khusus Manajer, read-only)",
+        "description": "",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "resource_type",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "action_type",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "user_id",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tanggal_dari",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tanggal_sampai",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/audit-logs/{id}": {
+      "get": {
+        "tags": [
+          "Audit Log (E46-E47, E54)"
+        ],
+        "summary": "E47: Detail 1 entri audit log termasuk old_values & new_values JSON (Khusus Manajer)",
+        "description": "",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/security-logs": {
+      "get": {
+        "tags": [
+          "Audit Log (E46-E47, E54)"
+        ],
+        "summary": "E54: Daftar log keamanan (login, logout, akses ditolak, verifikasi bayar) (Khusus Manajer)",
+        "description": "",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "action_type",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "user_id",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tanggal_dari",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tanggal_sampai",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/manager/dashboard": {
+      "get": {
+        "tags": [
+          "Dashboard Manajer (E49)"
+        ],
+        "summary": "E49: Ringkasan reservasi, pembayaran DP & Pelunasan, rating, dan aktivitas operasional",
+        "description": "",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tanggal_mulai",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tanggal_selesai",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/notifications": {
+      "get": {
+        "tags": [
+          "Notifikasi (E51)"
+        ],
+        "summary": "E51: Daftar notifikasi in-app milik pengguna yang sedang login",
+        "description": "",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "belum_dibaca",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/notifications/read-all": {
+      "patch": {
+        "tags": [
+          "Notifikasi (E51)"
+        ],
+        "summary": "Tandai seluruh notifikasi milik sendiri sebagai sudah dibaca",
+        "description": "",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/notifications/{id}/read": {
+      "patch": {
+        "tags": [
+          "Notifikasi (E51)"
+        ],
+        "summary": "Tandai 1 notifikasi sebagai sudah dibaca",
+        "description": "",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/settings": {
+      "get": {
+        "tags": [
+          "Settings (E52-E53)"
+        ],
+        "summary": "E52: Baca konfigurasi sistem (Khusus Manajer)",
+        "description": "",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "Settings (E52-E53)"
+        ],
+        "summary": "E53: Perbarui konfigurasi sistem + catat SETTING_UPDATED di audit log (Khusus Manajer)",
+        "description": "",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateSettingsRequest"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "description": "Tempelkan token JWT hasil dari POST /api/v1/auth/login (tanpa kata Bearer)"
+      }
+    },
+    "schemas": {
+      "RegisterRequest": {
+        "type": "object",
+        "properties": {
+          "nama": {
+            "type": "string",
+            "example": "Budi Santoso"
+          },
+          "email": {
+            "type": "string",
+            "example": "customer@mazaya.test"
+          },
+          "no_whatsapp": {
+            "type": "string",
+            "example": "081234567890"
+          },
+          "password": {
+            "type": "string",
+            "example": "Password123"
+          },
+          "konfirmasi_password": {
+            "type": "string",
+            "example": "Password123"
+          }
+        }
+      },
+      "LoginRequest": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "example": "customer@mazaya.test"
+          },
+          "password": {
+            "type": "string",
+            "example": "Password123"
+          },
+          "remember_me": {
+            "type": "boolean",
+            "example": false
+          }
+        }
+      },
+      "ForgotPasswordRequest": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "example": "customer@mazaya.test"
+          }
+        }
+      },
+      "ResetPasswordRequest": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string",
+            "example": "<token_reset_dari_console>"
+          },
+          "password": {
+            "type": "string",
+            "example": "NewPassword123"
+          },
+          "konfirmasi_password": {
+            "type": "string",
+            "example": "NewPassword123"
+          }
+        }
+      },
+      "UpdateProfileRequest": {
+        "type": "object",
+        "properties": {
+          "nama": {
+            "type": "string",
+            "example": "Budi Wijaya"
+          },
+          "no_whatsapp": {
+            "type": "string",
+            "example": "6281234567891"
+          },
+          "current_password": {
+            "type": "string",
+            "example": "Password123"
+          },
+          "password": {
+            "type": "string",
+            "example": "NewPassword123"
+          }
+        }
+      },
+      "CreateRegularReservationRequest": {
+        "type": "object",
+        "properties": {
+          "jenis_layanan": {
+            "type": "string",
+            "example": "Reguler"
+          },
+          "jadwal_reservasi": {
+            "type": "string",
+            "example": "2026-12-20T18:00:00+07:00"
+          },
+          "jumlah_tamu": {
+            "type": "number",
+            "example": 4
+          },
+          "blok_ids": {
+            "type": "array",
+            "example": [
+              "00000000-0000-0000-0000-000000000000"
+            ],
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "CreateSpecialReservationRequest": {
+        "type": "object",
+        "properties": {
+          "nama_pemesan": {
+            "type": "string",
+            "example": "Siti Aminah"
+          },
+          "nomor_whatsapp": {
+            "type": "string",
+            "example": "6281234567890"
+          },
+          "email_pemesan": {
+            "type": "string",
+            "example": "siti@example.test"
+          },
+          "jenis_acara": {
+            "type": "string",
+            "example": "Ulang Tahun"
+          },
+          "jadwal_reservasi": {
+            "type": "string",
+            "example": "2026-12-20T18:00:00+07:00"
+          },
+          "jumlah_tamu": {
+            "type": "number",
+            "example": 20
+          },
+          "blok_ids": {
+            "type": "array",
+            "example": [
+              "00000000-0000-0000-0000-000000000000"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "status_pembayaran": {
+            "type": "string",
+            "example": "dp"
+          },
+          "pesanan_menu": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "menu_id": {
+                  "type": "string",
+                  "example": "00000000-0000-0000-0000-000000000000"
+                },
+                "nama_menu": {
+                  "type": "string",
+                  "example": "Paket Prasmanan Spesial"
+                },
+                "jumlah_porsi": {
+                  "type": "number",
+                  "example": 20
+                },
+                "harga_satuan": {
+                  "type": "number",
+                  "example": 75000
+                },
+                "keterangan": {
+                  "type": "string",
+                  "example": "Tanpa kacang"
+                }
+              }
+            }
+          }
+        }
+      },
+      "CreatePaymentRequest": {
+        "type": "object",
+        "properties": {
+          "jenis": {
+            "type": "string",
+            "example": "DP"
+          },
+          "bank": {
+            "type": "string",
+            "example": "bca"
+          },
+          "setuju_ketentuan": {
+            "type": "boolean",
+            "example": true
+          }
+        }
+      },
+      "MidtransCallbackRequest": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "example": "00000000-0000-0000-0000-000000000000"
+          },
+          "transaction_id": {
+            "type": "string",
+            "example": "midtrans-trx-001"
+          },
+          "transaction_status": {
+            "type": "string",
+            "example": "settlement"
+          },
+          "status_code": {
+            "type": "string",
+            "example": "200"
+          },
+          "gross_amount": {
+            "type": "string",
+            "example": "50000.00"
+          },
+          "signature_key": {
+            "type": "string",
+            "example": "<sha512_signature_key>"
+          }
+        }
+      },
+      "VerifyManualPaymentRequest": {
+        "type": "object",
+        "properties": {
+          "keputusan": {
+            "type": "string",
+            "example": "setuju"
+          },
+          "catatan": {
+            "type": "string",
+            "example": "DP terverifikasi"
+          }
+        }
+      },
+      "CreateBlockRequest": {
+        "type": "object",
+        "properties": {
+          "kode_blok": {
+            "type": "string",
+            "example": "BLOK-VIP-01"
+          },
+          "kapasitas": {
+            "type": "number",
+            "example": 8
+          },
+          "nominal_dp": {
+            "type": "number",
+            "example": 100000
+          },
+          "fasilitas": {
+            "type": "string",
+            "example": "AC, Sofa, Smart TV, Stop Kontak"
+          },
+          "foto_url": {
+            "type": "string",
+            "example": "https://example.com/images/blok-vip-01.jpg"
+          }
+        }
+      },
+      "UpdateBlockRequest": {
+        "type": "object",
+        "properties": {
+          "kode_blok": {
+            "type": "string",
+            "example": "BLOK-VIP-01"
+          },
+          "kapasitas": {
+            "type": "number",
+            "example": 10
+          },
+          "nominal_dp": {
+            "type": "number",
+            "example": 150000
+          },
+          "fasilitas": {
+            "type": "string",
+            "example": "AC, Sofa, Smart TV, Stop Kontak, Karaoke"
+          },
+          "foto_url": {
+            "type": "string",
+            "example": "https://example.com/images/blok-vip-01.jpg"
+          },
+          "status_ketersediaan": {
+            "type": "string",
+            "example": "Tersedia"
+          }
+        }
+      },
+      "CreateReservationOrdersRequest": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "menu_id": {
+                  "type": "string",
+                  "example": "00000000-0000-0000-0000-000000000000"
+                },
+                "jumlah_porsi": {
+                  "type": "number",
+                  "example": 4
+                }
+              }
+            }
+          },
+          "request_items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "nama_menu": {
+                  "type": "string",
+                  "example": "Nasi Tumpeng Spesial"
+                },
+                "deskripsi": {
+                  "type": "string",
+                  "example": "Tambahan sambal terasi dan lalapan segar"
+                },
+                "jumlah_porsi": {
+                  "type": "number",
+                  "example": 20
+                }
+              }
+            }
+          }
+        }
+      },
+      "CreateMenuRequest": {
+        "type": "object",
+        "properties": {
+          "nama": {
+            "type": "string",
+            "example": "Nasi Goreng Mazaya"
+          },
+          "kategori": {
+            "type": "string",
+            "example": "Reguler"
+          },
+          "harga": {
+            "type": "number",
+            "example": 35000
+          },
+          "tersedia": {
+            "type": "boolean",
+            "example": true
+          },
+          "minimal_porsi": {
+            "type": "number",
+            "example": 1
+          },
+          "deskripsi": {
+            "type": "string",
+            "example": "Nasi goreng rempah khas Mazaya dengan ayam suwir dan telur mata sapi"
+          },
+          "foto_url": {
+            "type": "string",
+            "example": "https://example.com/images/nasi-goreng.jpg"
+          }
+        }
+      },
+      "UpdateMenuRequest": {
+        "type": "object",
+        "properties": {
+          "nama": {
+            "type": "string",
+            "example": "Nasi Goreng Mazaya Spesial"
+          },
+          "kategori": {
+            "type": "string",
+            "example": "Reguler"
+          },
+          "harga": {
+            "type": "number",
+            "example": 38000
+          },
+          "tersedia": {
+            "type": "boolean",
+            "example": true
+          },
+          "minimal_porsi": {
+            "type": "number",
+            "example": 1
+          },
+          "deskripsi": {
+            "type": "string",
+            "example": "Nasi goreng rempah khas Mazaya porsi spesial"
+          },
+          "foto_url": {
+            "type": "string",
+            "example": "https://example.com/images/nasi-goreng.jpg"
+          }
+        }
+      },
+      "CreatePromotionRequest": {
+        "type": "object",
+        "properties": {
+          "judul": {
+            "type": "string",
+            "example": "Promo Akhir Tahun 20%"
+          },
+          "deskripsi": {
+            "type": "string",
+            "example": "Diskon 20% untuk semua paket reservasi keluarga di bulan Desember."
+          },
+          "tanggal_mulai": {
+            "type": "string",
+            "example": "2026-12-01"
+          },
+          "tanggal_selesai": {
+            "type": "string",
+            "example": "2026-12-31"
+          },
+          "gambar_url": {
+            "type": "string",
+            "example": "https://example.com/images/promo-desember.jpg"
+          },
+          "aktif": {
+            "type": "boolean",
+            "example": true
+          }
+        }
+      },
+      "UpdatePromotionRequest": {
+        "type": "object",
+        "properties": {
+          "judul": {
+            "type": "string",
+            "example": "Promo Akhir Tahun 25%"
+          },
+          "deskripsi": {
+            "type": "string",
+            "example": "Diskon 25% untuk reservasi keluarga di bulan Desember."
+          },
+          "tanggal_mulai": {
+            "type": "string",
+            "example": "2026-12-01"
+          },
+          "tanggal_selesai": {
+            "type": "string",
+            "example": "2026-12-31"
+          },
+          "gambar_url": {
+            "type": "string",
+            "example": "https://example.com/images/promo-desember.jpg"
+          },
+          "aktif": {
+            "type": "boolean",
+            "example": true
+          }
+        }
+      },
+      "CreateIngredientReceiptRequest": {
+        "type": "object",
+        "properties": {
+          "nama_bahan": {
+            "type": "string",
+            "example": "Beras Pandan Wangi"
+          },
+          "satuan": {
+            "type": "string",
+            "example": "kg"
+          },
+          "jumlah": {
+            "type": "number",
+            "example": 25
+          },
+          "harga": {
+            "type": "number",
+            "example": 16000
+          },
+          "tanggal_pencatatan": {
+            "type": "string",
+            "example": "2026-11-26"
+          }
+        }
+      },
+      "CreateUserRequest": {
+        "type": "object",
+        "properties": {
+          "nama": {
+            "type": "string",
+            "example": "Rina Staff"
+          },
+          "email": {
+            "type": "string",
+            "example": "rina.staff@mazaya.test"
+          },
+          "no_whatsapp": {
+            "type": "string",
+            "example": "6281234567892"
+          },
+          "password": {
+            "type": "string",
+            "example": "Password123"
+          },
+          "role": {
+            "type": "string",
+            "example": "Admin"
+          },
+          "is_active": {
+            "type": "boolean",
+            "example": true
+          }
+        }
+      },
+      "UpdateUserRequest": {
+        "type": "object",
+        "properties": {
+          "nama": {
+            "type": "string",
+            "example": "Rina Staff Updated"
+          },
+          "no_whatsapp": {
+            "type": "string",
+            "example": "6281234567893"
+          },
+          "role": {
+            "type": "string",
+            "example": "Admin"
+          },
+          "is_active": {
+            "type": "boolean",
+            "example": true
+          }
+        }
+      },
+      "UpdateStockQuantityRequest": {
+        "type": "object",
+        "properties": {
+          "jumlah_stok_baru": {
+            "type": "number",
+            "example": 40
+          }
+        }
+      },
+      "DecideMenuRequest": {
+        "type": "object",
+        "properties": {
+          "keputusan": {
+            "type": "string",
+            "example": "TERIMA"
+          },
+          "harga_satuan": {
+            "type": "number",
+            "example": 45000
+          },
+          "catatan": {
+            "type": "string",
+            "example": "Menu request disetujui dengan harga Rp 45.000/porsi"
+          }
+        }
+      },
+      "SubmitReviewRequest": {
+        "type": "object",
+        "properties": {
+          "rating": {
+            "type": "number",
+            "example": 5
+          },
+          "komentar": {
+            "type": "string",
+            "example": "Makanan lezat, pelayanan ramah, tempat sangat nyaman!"
+          }
+        }
+      },
+      "UpdateSettingsRequest": {
+        "type": "object",
+        "properties": {
+          "min_porsi_request": {
+            "type": "number",
+            "example": 20
+          },
+          "batas_waktu_dp_menit": {
+            "type": "number",
+            "example": 10
+          },
+          "batas_waktu_pelunasan_menit": {
+            "type": "number",
+            "example": 10
+          },
+          "durasi_slot_jam": {
+            "type": "number",
+            "example": 3
+          },
+          "batas_submit_menu_hari": {
+            "type": "number",
+            "example": 1
+          },
+          "jam_buka": {
+            "type": "string",
+            "example": "10:00"
+          },
+          "jam_tutup": {
+            "type": "string",
+            "example": "22:00"
+          },
+          "whatsapp_admin": {
+            "type": "string",
+            "example": "6281234567890"
+          }
+        }
+      }
+    }
+  },
+  "security": [
+    {
+      "bearerAuth": []
+    }
+  ]
+}
