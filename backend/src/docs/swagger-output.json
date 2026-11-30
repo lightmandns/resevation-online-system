@@ -3,7 +3,7 @@
   "info": {
     "title": "Mazaya Reservation & Branding API (v1)",
     "version": "1.2.0",
-    "description": "Dokumentasi Interaktif & Pengujian REST API Sistem Reservasi & Branding Restoran Mazaya"
+    "description": "Dokumentasi Interaktif & Pengujian REST API Sistem Reservasi & Branding Restoran Mazaya (E01-E56)"
   },
   "servers": [
     {
@@ -24,7 +24,7 @@
     "/api/v1/auth/register": {
       "post": {
         "tags": [
-          "Auth"
+          "Auth (E01-E05)"
         ],
         "summary": "E01: Registrasi pelanggan baru (role otomatis Customer, bcrypt cost 12)",
         "description": "",
@@ -49,7 +49,7 @@
     "/api/v1/auth/login": {
       "post": {
         "tags": [
-          "Auth"
+          "Auth (E01-E05)"
         ],
         "summary": "E02: Login semua role (JWT 24 jam / 30 hari Ingat Saya, lockout 3x gagal)",
         "description": "",
@@ -74,7 +74,7 @@
     "/api/v1/auth/password/forgot": {
       "post": {
         "tags": [
-          "Auth"
+          "Auth (E01-E05)"
         ],
         "summary": "E04: Minta tautan reset password (respons selalu netral)",
         "description": "",
@@ -99,7 +99,7 @@
     "/api/v1/auth/password/reset": {
       "post": {
         "tags": [
-          "Auth"
+          "Auth (E01-E05)"
         ],
         "summary": "E05: Atur ulang password menggunakan token reset",
         "description": "",
@@ -124,7 +124,7 @@
     "/api/v1/auth/logout": {
       "post": {
         "tags": [
-          "Auth"
+          "Auth (E01-E05)"
         ],
         "summary": "E03: Logout (blacklist token JWT & catat audit log)",
         "description": "",
@@ -147,7 +147,7 @@
     "/api/v1/auth/me": {
       "get": {
         "tags": [
-          "Auth"
+          "Auth (E01-E05)"
         ],
         "summary": "Ambil profil akun yang sedang login",
         "description": "",
@@ -170,7 +170,7 @@
     "/api/v1/auth/profile": {
       "put": {
         "tags": [
-          "Auth"
+          "Auth (E01-E05)"
         ],
         "summary": "Perbarui profil akun yang sedang login",
         "description": "",
@@ -1507,7 +1507,7 @@
     "/api/v1/reservations/{id}/payments": {
       "post": {
         "tags": [
-          "Pembayaran"
+          "Pembayaran (E15-E20)"
         ],
         "summary": "E15: Mulai pembayaran DP atau Pelunasan via Midtrans Virtual Account (10 menit)",
         "description": "",
@@ -1546,7 +1546,7 @@
       },
       "get": {
         "tags": [
-          "Pembayaran"
+          "Pembayaran (E15-E20)"
         ],
         "summary": "E16: Cek status pembayaran DP dan Pelunasan pada reservasi",
         "description": "",
@@ -1584,7 +1584,7 @@
     "/api/v1/reservations/{id}/payments/proof": {
       "post": {
         "tags": [
-          "Pembayaran"
+          "Pembayaran (E15-E20)"
         ],
         "summary": "E18: Unggah bukti transfer manual (jalur cadangan, JPG/PNG maks 10 MB)",
         "description": "",
@@ -1643,7 +1643,7 @@
     "/api/v1/payments/gateway/callback": {
       "post": {
         "tags": [
-          "Pembayaran"
+          "Pembayaran (E15-E20)"
         ],
         "summary": "E17: Webhook / HTTP Notification dari Midtrans (verifikasi signature_key SHA-512)",
         "description": "",
@@ -1668,7 +1668,7 @@
     "/api/v1/admin/payments": {
       "get": {
         "tags": [
-          "Pembayaran"
+          "Pembayaran (E15-E20)"
         ],
         "summary": "E19: Daftar pembayaran menunggu verifikasi manual (Admin/Manajer)",
         "description": "",
@@ -1712,7 +1712,7 @@
     "/api/v1/admin/payments/{id}/verification": {
       "post": {
         "tags": [
-          "Pembayaran"
+          "Pembayaran (E15-E20)"
         ],
         "summary": "E20: Setujui atau tolak bukti transfer manual (Admin/Manajer)",
         "description": "",
@@ -1753,7 +1753,7 @@
     "/api/v1/reservations/{id}/orders": {
       "post": {
         "tags": [
-          "Pesanan Menu"
+          "Pesanan Menu (E22-E23, E55-E56)"
         ],
         "summary": "E22: Kirim pesanan menu pre-order katalog & menu request (maks H-1)",
         "description": "",
@@ -1792,7 +1792,7 @@
       },
       "get": {
         "tags": [
-          "Pesanan Menu"
+          "Pesanan Menu (E22-E23, E55-E56)"
         ],
         "summary": "E23: Lihat daftar pesanan pre-order dan estimasi total pada reservasi",
         "description": "",
@@ -1823,7 +1823,7 @@
     "/api/v1/admin/menu-requests": {
       "get": {
         "tags": [
-          "Pesanan Menu"
+          "Pesanan Menu (E22-E23, E55-E56)"
         ],
         "summary": "E55: Daftar menu request yang diajukan Customer (Admin/Manajer)",
         "description": "",
@@ -1867,7 +1867,7 @@
     "/api/v1/admin/menu-requests/{id}/decision": {
       "patch": {
         "tags": [
-          "Pesanan Menu"
+          "Pesanan Menu (E22-E23, E55-E56)"
         ],
         "summary": "E56: Admin terima (set harga satuan) atau tolak menu request",
         "description": "",
@@ -1908,7 +1908,7 @@
     "/api/v1/reservations/{id}/review-eligibility": {
       "get": {
         "tags": [
-          "Ulasan & Rating"
+          "Ulasan & Rating (E24-E25, E50)"
         ],
         "summary": "E24: Cek apakah reservasi sudah memenuhi syarat memberikan rating & ulasan",
         "description": "",
@@ -1939,7 +1939,7 @@
     "/api/v1/reservations/{id}/reviews": {
       "post": {
         "tags": [
-          "Ulasan & Rating"
+          "Ulasan & Rating (E24-E25, E50)"
         ],
         "summary": "E25: Kirim rating (1-5) dan komentar ulasan untuk reservasi yang selesai",
         "description": "",
@@ -1980,7 +1980,7 @@
     "/api/v1/manager/reviews": {
       "get": {
         "tags": [
-          "Ulasan & Rating"
+          "Ulasan & Rating (E24-E25, E50)"
         ],
         "summary": "E50: Daftar rating & ulasan pelanggan beserta skor rata-rata (Khusus Manajer)",
         "description": "",
@@ -2038,7 +2038,7 @@
     "/api/v1/audit-logs": {
       "get": {
         "tags": [
-          "Audit Log"
+          "Audit Log (E46-E47, E54)"
         ],
         "summary": "E46: Daftar audit log perubahan data (Khusus Manajer, read-only)",
         "description": "",
@@ -2110,7 +2110,7 @@
     "/api/v1/audit-logs/{id}": {
       "get": {
         "tags": [
-          "Audit Log"
+          "Audit Log (E46-E47, E54)"
         ],
         "summary": "E47: Detail 1 entri audit log termasuk old_values & new_values JSON (Khusus Manajer)",
         "description": "",
@@ -2141,7 +2141,7 @@
     "/api/v1/security-logs": {
       "get": {
         "tags": [
-          "Audit Log"
+          "Audit Log (E46-E47, E54)"
         ],
         "summary": "E54: Daftar log keamanan (login, logout, akses ditolak, verifikasi bayar) (Khusus Manajer)",
         "description": "",
@@ -2206,7 +2206,7 @@
     "/api/v1/manager/dashboard": {
       "get": {
         "tags": [
-          "Dashboard Manajer"
+          "Dashboard Manajer (E49)"
         ],
         "summary": "E49: Ringkasan reservasi, pembayaran DP & Pelunasan, rating, dan aktivitas operasional",
         "description": "",
@@ -2250,7 +2250,7 @@
     "/api/v1/notifications": {
       "get": {
         "tags": [
-          "Notifikasi"
+          "Notifikasi (E51)"
         ],
         "summary": "E51: Daftar notifikasi in-app milik pengguna yang sedang login",
         "description": "",
@@ -2348,7 +2348,7 @@
     "/api/v1/settings": {
       "get": {
         "tags": [
-          "Settings"
+          "Settings (E52-E53)"
         ],
         "summary": "E52: Baca konfigurasi sistem (Khusus Manajer)",
         "description": "",
@@ -2369,7 +2369,7 @@
       },
       "patch": {
         "tags": [
-          "Settings"
+          "Settings (E52-E53)"
         ],
         "summary": "E53: Perbarui konfigurasi sistem + catat SETTING_UPDATED di audit log (Khusus Manajer)",
         "description": "",
