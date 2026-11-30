@@ -1,4 +1,5 @@
-import { getPool, sql } from '../config/db.js';
+import { and, count, desc, eq, sql, type SQL } from 'drizzle-orm';
+import { getDb, ulasan, reservasi, users, pembayaran, detailPesanan } from '../db/index.js';
 import { AuditActor, insertAuditLogInTx } from '../utils/auditHelper.js';
 
 export interface ReviewEligibilityContext {
@@ -26,69 +27,82 @@ export interface ManagerReviewListRow extends UlasanRow {
 
 export const ulasanRepository = {
   async getEligibilityContext(reservasiId: string): Promise<ReviewEligibilityContext | null> {
-    const pool = await getPool();
-    const req = pool.request();
-    req.input('reservasi_id', sql.UniqueIdentifier, reservasiId);
+    const db = await getDb();
 
-    const result = await req.query<ReviewEligibilityContext>(`
-      SELECT
-        r.reservasi_id,
-        r.user_id,
-        r.jadwal_reservasi,
-        r.status_reservasi,
-        (
-          SELECT COUNT(*)
-          FROM dbo.pembayaran p
-          WHERE p.reservasi_id = r.reservasi_id
-            AND p.jenis_pembayaran = N'DP'
-            AND p.status = N'Terkonfirmasi'
-        ) AS dp_confirmed,
-        (
-          SELECT COUNT(*)
-          FROM dbo.detail_pesanan dp
-          WHERE dp.reservasi_id = r.reservasi_id
-            AND dp.status_item = N'Diterima'
-        ) AS accepted_order_count,
-        (
-          SELECT COUNT(*)
-          FROM dbo.pembayaran p
-          WHERE p.reservasi_id = r.reservasi_id
-            AND p.jenis_pembayaran = N'Pelunasan'
-            AND p.status = N'Terkonfirmasi'
-        ) AS pelunasan_confirmed,
-        (
-          SELECT COUNT(*)
-          FROM dbo.ulasan u
-          WHERE u.reservasi_id = r.reservasi_id
-        ) AS has_review
-      FROM dbo.reservasi r
-      WHERE r.reservasi_id = @reservasi_id
-    `);
+    const resRows = await db
+      .select({
+        reservasi_id: reservasi.reservasi_id,
+        user_id: reservasi.user_id,
+        jadwal_reservasi: reservasi.jadwal_reservasi,
+        status_reservasi: reservasi.status_reservasi,
+      })
+      .from(reservasi)
+      .where(eq(reservasi.reservasi_id, reservasiId));
 
-    return result.recordset[0] ?? null;
+    const res = resRows[0];
+    if (!res) return null;
+
+    const [dpRes, orderRes, pelRes, revRes] = await Promise.all([
+      db
+        .select({ cnt: count() })
+        .from(pembayaran)
+        .where(
+          and(
+            eq(pembayaran.reservasi_id, reservasiId),
+            eq(pembayaran.jenis_pembayaran, 'DP'),
+            eq(pembayaran.status, 'Terkonfirmasi')
+          )
+        ),
+      db
+        .select({ cnt: count() })
+        .from(detailPesanan)
+        .where(
+          and(
+            eq(detailPesanan.reservasi_id, reservasiId),
+            eq(detailPesanan.status_item, 'Diterima')
+          )
+        ),
+      db
+        .select({ cnt: count() })
+        .from(pembayaran)
+        .where(
+          and(
+            eq(pembayaran.reservasi_id, reservasiId),
+            eq(pembayaran.jenis_pembayaran, 'Pelunasan'),
+            eq(pembayaran.status, 'Terkonfirmasi')
+          )
+        ),
+      db
+        .select({ cnt: count() })
+        .from(ulasan)
+        .where(eq(ulasan.reservasi_id, reservasiId)),
+    ]);
+
+    return {
+      ...res,
+      dp_confirmed: Number(dpRes[0]?.cnt ?? 0),
+      accepted_order_count: Number(orderRes[0]?.cnt ?? 0),
+      pelunasan_confirmed: Number(pelRes[0]?.cnt ?? 0),
+      has_review: Number(revRes[0]?.cnt ?? 0),
+    };
   },
 
   async create(
     data: { reservasiId: string; rating: number; komentar: string | null },
     actor: AuditActor
   ): Promise<UlasanRow> {
-    const pool = await getPool();
-    const tx = new sql.Transaction(pool);
-    await tx.begin();
+    const db = await getDb();
+    return db.transaction(async (tx) => {
+      const inserted = await tx
+        .insert(ulasan)
+        .output()
+        .values({
+          reservasi_id: data.reservasiId,
+          rating: data.rating,
+          komentar: data.komentar,
+        });
 
-    try {
-      const req = new sql.Request(tx);
-      req.input('reservasi_id', sql.UniqueIdentifier, data.reservasiId);
-      req.input('rating', sql.TinyInt, data.rating);
-      req.input('komentar', sql.NVarChar(1000), data.komentar);
-
-      const inserted = await req.query<UlasanRow>(`
-        INSERT INTO dbo.ulasan (reservasi_id, rating, komentar)
-        OUTPUT INSERTED.*
-        VALUES (@reservasi_id, @rating, @komentar)
-      `);
-
-      const row = inserted.recordset[0];
+      const row = inserted[0];
 
       await insertAuditLogInTx(tx, {
         actor,
@@ -99,12 +113,8 @@ export const ulasanRepository = {
         newValues: row,
       });
 
-      await tx.commit();
       return row;
-    } catch (error) {
-      await tx.rollback();
-      throw error;
-    }
+    });
   },
 
   async listForManager(filter: {
@@ -114,64 +124,53 @@ export const ulasanRepository = {
     offset: number;
     perPage: number;
   }): Promise<{ rows: ManagerReviewListRow[]; total: number; rataRata: number }> {
-    const pool = await getPool();
-    const conditions: string[] = [];
-    const summaryReq = pool.request();
-    const dataReq = pool.request();
+    const db = await getDb();
+    const conditions: SQL[] = [];
 
     if (filter.skor !== undefined) {
-      conditions.push('u.rating = @skor');
-      summaryReq.input('skor', sql.TinyInt, filter.skor);
-      dataReq.input('skor', sql.TinyInt, filter.skor);
+      conditions.push(eq(ulasan.rating, filter.skor));
     }
-
     if (filter.tanggalDari) {
-      conditions.push('CAST(u.created_at AS DATE) >= @tanggal_dari');
-      summaryReq.input('tanggal_dari', sql.Date, filter.tanggalDari);
-      dataReq.input('tanggal_dari', sql.Date, filter.tanggalDari);
+      conditions.push(sql`CAST(${ulasan.created_at} AS DATE) >= CAST(${filter.tanggalDari} AS DATE)`);
     }
-
     if (filter.tanggalSampai) {
-      conditions.push('CAST(u.created_at AS DATE) <= @tanggal_sampai');
-      summaryReq.input('tanggal_sampai', sql.Date, filter.tanggalSampai);
-      dataReq.input('tanggal_sampai', sql.Date, filter.tanggalSampai);
+      conditions.push(sql`CAST(${ulasan.created_at} AS DATE) <= CAST(${filter.tanggalSampai} AS DATE)`);
     }
 
-    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+    const whereCond = conditions.length > 0 ? and(...conditions) : undefined;
 
-    const summaryRes = await summaryReq.query<{ total: number; rata_rata: number | null }>(`
-      SELECT
-        COUNT(*) AS total,
-        AVG(CAST(u.rating AS FLOAT)) AS rata_rata
-      FROM dbo.ulasan u
-      ${whereClause}
-    `);
+    const summaryRes = await db
+      .select({
+        total: count(),
+        rata_rata: sql<number | null>`AVG(CAST(${ulasan.rating} AS FLOAT))`,
+      })
+      .from(ulasan)
+      .where(whereCond);
 
-    const total = summaryRes.recordset[0]?.total ?? 0;
-    const rawAvg = summaryRes.recordset[0]?.rata_rata;
-    const rataRata = rawAvg !== null && rawAvg !== undefined ? Number(rawAvg.toFixed(2)) : 0;
+    const total = Number(summaryRes[0]?.total ?? 0);
+    const rawAvg = summaryRes[0]?.rata_rata;
+    const rataRata =
+      rawAvg !== null && rawAvg !== undefined ? Number(Number(rawAvg).toFixed(2)) : 0;
 
-    dataReq.input('offset', sql.Int, filter.offset);
-    dataReq.input('perPage', sql.Int, filter.perPage);
-
-    const dataRes = await dataReq.query<ManagerReviewListRow>(`
-      SELECT
-        u.reservasi_id,
-        u.rating,
-        u.komentar,
-        u.created_at,
-        usr.full_name AS nama_pelanggan,
-        r.jadwal_reservasi
-      FROM dbo.ulasan u
-      INNER JOIN dbo.reservasi r ON r.reservasi_id = u.reservasi_id
-      INNER JOIN dbo.users usr ON usr.user_id = r.user_id
-      ${whereClause}
-      ORDER BY u.created_at DESC
-      OFFSET @offset ROWS FETCH NEXT @perPage ROWS ONLY
-    `);
+    const rows = await db
+      .select({
+        reservasi_id: ulasan.reservasi_id,
+        rating: ulasan.rating,
+        komentar: ulasan.komentar,
+        created_at: ulasan.created_at,
+        nama_pelanggan: users.full_name,
+        jadwal_reservasi: reservasi.jadwal_reservasi,
+      })
+      .from(ulasan)
+      .innerJoin(reservasi, eq(reservasi.reservasi_id, ulasan.reservasi_id))
+      .innerJoin(users, eq(users.user_id, reservasi.user_id))
+      .where(whereCond)
+      .orderBy(desc(ulasan.created_at))
+      .offset(filter.offset)
+      .fetch(filter.perPage);
 
     return {
-      rows: dataRes.recordset,
+      rows,
       total,
       rataRata,
     };

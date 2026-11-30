@@ -1,24 +1,30 @@
 import 'dotenv/config';
-import mssql from 'mssql';
 import { drizzle } from 'drizzle-orm/node-mssql';
-import { dbConfig } from '../config/db.js';
+import { getPool } from '../config/db.js';
 
-let poolPromise: Promise<mssql.ConnectionPool> | null = null;
-let dbPromise: ReturnType<typeof buildDb> | null = null;
+type DrizzleDb = ReturnType<typeof createDrizzle>;
 
-async function buildDb() {
-  poolPromise ??= mssql.connect(dbConfig);
-  const pool = await poolPromise;
+function createDrizzle(pool: Awaited<ReturnType<typeof getPool>>) {
   return drizzle({ client: pool });
 }
 
-export function getDb() {
-  if (!dbPromise) {
-    dbPromise = buildDb().catch((error) => {
-      dbPromise = null;
-      poolPromise = null;
-      throw error;
-    });
+let dbInstance: DrizzleDb | null = null;
+let cachedPool: Awaited<ReturnType<typeof getPool>> | null = null;
+
+/**
+ * Mengembalikan instance Drizzle ORM yang berbagi ConnectionPool SQL Server aktif.
+ */
+export async function getDb(): Promise<DrizzleDb> {
+  const pool = await getPool();
+  if (!dbInstance || cachedPool !== pool) {
+    cachedPool = pool;
+    dbInstance = createDrizzle(pool);
   }
-  return dbPromise;
+  return dbInstance;
 }
+
+export type DbClient = DrizzleDb;
+export type DbTransaction = Parameters<Parameters<DrizzleDb['transaction']>[0]>[0];
+export type DbExecutor = DbClient | DbTransaction;
+
+export * from './schema.js';

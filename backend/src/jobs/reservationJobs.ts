@@ -1,4 +1,16 @@
-import { getPool, sql } from '../config/db.js';
+import { and, eq, inArray, isNotNull, isNull, lt, lte, sql } from 'drizzle-orm';
+import {
+  getDb,
+  reservasi,
+  reservasiBlok,
+  reservasiStatusHistory,
+  blokmeja,
+  pembayaran,
+  detailPesanan,
+  notifikasi,
+  systemSettings,
+  type DbTransaction,
+} from '../db/index.js';
 import { insertAuditLogInTx } from '../utils/auditHelper.js';
 
 const SYSTEM_ACTOR = {
@@ -9,6 +21,32 @@ const SYSTEM_ACTOR = {
 
 let isExpireRunning = false;
 let isCompleteRunning = false;
+
+const releaseReservationBlocks = async (
+  tx: DbTransaction,
+  reservasiId: string
+): Promise<void> => {
+  await tx
+    .update(reservasiBlok)
+    .set({ status_penahanan: 'Dilepas' })
+    .where(eq(reservasiBlok.reservasi_id, reservasiId));
+
+  const rbRows = await tx
+    .select({ blok_id: reservasiBlok.blok_id })
+    .from(reservasiBlok)
+    .where(eq(reservasiBlok.reservasi_id, reservasiId));
+
+  const blokIds = rbRows.map((row) => row.blok_id);
+  if (blokIds.length > 0) {
+    await tx
+      .update(blokmeja)
+      .set({
+        status_ketersediaan: 'Tersedia',
+        updated_at: sql`SYSDATETIMEOFFSET()`,
+      })
+      .where(inArray(blokmeja.blok_id, blokIds));
+  }
+};
 
 /**
  * Job 1 — job_expire_reservations (TSD 5.1.10, dijalankan tiap 1 menit):
@@ -21,78 +59,61 @@ export const runExpireReservationsJob = async (): Promise<void> => {
   isExpireRunning = true;
 
   try {
-    const pool = await getPool();
-    const tx = new sql.Transaction(pool);
-    await tx.begin();
-
-    try {
+    const db = await getDb();
+    await db.transaction(async (tx) => {
       // 1. Reservasi DP yang melewati batas_penahanan (10 menit)
-      const expiredRes = await new sql.Request(tx).query<{
-        reservasi_id: string;
-        user_id: string;
-      }>(`
-        SELECT reservasi_id, user_id
-        FROM dbo.reservasi WITH (UPDLOCK, READPAST)
-        WHERE status_reservasi = N'MenungguPembayaran'
-          AND batas_penahanan IS NOT NULL
-          AND batas_penahanan < SYSDATETIMEOFFSET()
-      `);
-
-      for (const r of expiredRes.recordset) {
-        const updRes = new sql.Request(tx);
-        updRes.input('reservasi_id', sql.UniqueIdentifier, r.reservasi_id);
-        await updRes.query(`
-          UPDATE dbo.reservasi
-          SET status_reservasi = N'Kadaluarsa', updated_at = SYSDATETIMEOFFSET()
-          WHERE reservasi_id = @reservasi_id
-        `);
-
-        const updPay = new sql.Request(tx);
-        updPay.input('reservasi_id', sql.UniqueIdentifier, r.reservasi_id);
-        await updPay.query(`
-          UPDATE dbo.pembayaran
-          SET status = N'Kadaluarsa', updated_at = SYSDATETIMEOFFSET()
-          WHERE reservasi_id = @reservasi_id
-            AND jenis_pembayaran = N'DP'
-            AND status = N'Menunggu'
-        `);
-
-        const updRb = new sql.Request(tx);
-        updRb.input('reservasi_id', sql.UniqueIdentifier, r.reservasi_id);
-        await updRb.query(`
-          UPDATE dbo.reservasi_blok
-          SET status_penahanan = N'Dilepas'
-          WHERE reservasi_id = @reservasi_id
-        `);
-
-        const updBm = new sql.Request(tx);
-        updBm.input('reservasi_id', sql.UniqueIdentifier, r.reservasi_id);
-        await updBm.query(`
-          UPDATE b
-          SET b.status_ketersediaan = N'Tersedia', b.updated_at = SYSDATETIMEOFFSET()
-          FROM dbo.blokmeja b
-          INNER JOIN dbo.reservasi_blok rb ON rb.blok_id = b.blok_id
-          WHERE rb.reservasi_id = @reservasi_id
-        `);
-
-        const histReq = new sql.Request(tx);
-        histReq.input('reservasi_id', sql.UniqueIdentifier, r.reservasi_id);
-        await histReq.query(`
-          INSERT INTO dbo.reservasi_status_history (reservasi_id, status_lama, status_baru, diubah_oleh)
-          VALUES (@reservasi_id, N'MenungguPembayaran', N'Kadaluarsa', NULL)
-        `);
-
-        const notifReq = new sql.Request(tx);
-        notifReq.input('user_id', sql.UniqueIdentifier, r.user_id);
-        await notifReq.query(`
-          INSERT INTO dbo.notifikasi (user_id, judul, isi, is_read)
-          VALUES (
-            @user_id,
-            N'Reservasi Kadaluarsa',
-            N'Batas waktu pembayaran DP telah habis. Reservasi dibatalkan dan blok meja dilepas kembali.',
-            0
+      const expiredRes = await tx
+        .select({
+          reservasi_id: reservasi.reservasi_id,
+          user_id: reservasi.user_id,
+        })
+        .from(reservasi)
+        .where(
+          and(
+            eq(reservasi.status_reservasi, 'MenungguPembayaran'),
+            isNotNull(reservasi.batas_penahanan),
+            lt(reservasi.batas_penahanan, sql`SYSDATETIMEOFFSET()`)
           )
-        `);
+        );
+
+      for (const r of expiredRes) {
+        await tx
+          .update(reservasi)
+          .set({
+            status_reservasi: 'Kadaluarsa',
+            updated_at: sql`SYSDATETIMEOFFSET()`,
+          })
+          .where(eq(reservasi.reservasi_id, r.reservasi_id));
+
+        await tx
+          .update(pembayaran)
+          .set({
+            status: 'Kadaluarsa',
+            updated_at: sql`SYSDATETIMEOFFSET()`,
+          })
+          .where(
+            and(
+              eq(pembayaran.reservasi_id, r.reservasi_id),
+              eq(pembayaran.jenis_pembayaran, 'DP'),
+              eq(pembayaran.status, 'Menunggu')
+            )
+          );
+
+        await releaseReservationBlocks(tx, r.reservasi_id);
+
+        await tx.insert(reservasiStatusHistory).values({
+          reservasi_id: r.reservasi_id,
+          status_lama: 'MenungguPembayaran',
+          status_baru: 'Kadaluarsa',
+          diubah_oleh: null,
+        });
+
+        await tx.insert(notifikasi).values({
+          user_id: r.user_id,
+          judul: 'Reservasi Kadaluarsa',
+          isi: 'Batas waktu pembayaran DP telah habis. Reservasi dibatalkan dan blok meja dilepas kembali.',
+          is_read: false,
+        });
 
         await insertAuditLogInTx(tx, {
           actor: SYSTEM_ACTOR,
@@ -105,47 +126,47 @@ export const runExpireReservationsJob = async (): Promise<void> => {
       }
 
       // 2. Pembayaran Pelunasan yang melewati waktu_kadaluarsa
-      const expiredPel = await new sql.Request(tx).query<{
-        payment_id: string;
-        reservasi_id: string;
-        user_id: string;
-      }>(`
-        SELECT p.payment_id, p.reservasi_id, r.user_id
-        FROM dbo.pembayaran p WITH (UPDLOCK, READPAST)
-        INNER JOIN dbo.reservasi r ON r.reservasi_id = p.reservasi_id
-        WHERE p.jenis_pembayaran = N'Pelunasan'
-          AND p.status = N'Menunggu'
-          AND p.waktu_kadaluarsa < SYSDATETIMEOFFSET()
-      `);
-
-      for (const p of expiredPel.recordset) {
-        const updPay = new sql.Request(tx);
-        updPay.input('payment_id', sql.UniqueIdentifier, p.payment_id);
-        await updPay.query(`
-          UPDATE dbo.pembayaran
-          SET status = N'Kadaluarsa', updated_at = SYSDATETIMEOFFSET()
-          WHERE payment_id = @payment_id
-        `);
-
-        const cancelItems = new sql.Request(tx);
-        cancelItems.input('reservasi_id', sql.UniqueIdentifier, p.reservasi_id);
-        await cancelItems.query(`
-          UPDATE dbo.detail_pesanan
-          SET status_item = N'Dibatalkan'
-          WHERE reservasi_id = @reservasi_id AND status_item = N'Diterima'
-        `);
-
-        const notifReq = new sql.Request(tx);
-        notifReq.input('user_id', sql.UniqueIdentifier, p.user_id);
-        await notifReq.query(`
-          INSERT INTO dbo.notifikasi (user_id, judul, isi, is_read)
-          VALUES (
-            @user_id,
-            N'Pelunasan Menu Kadaluarsa',
-            N'Waktu pelunasan menu telah habis sehingga pesanan menu dibatalkan. Reservasi blok Anda tetap sah.',
-            0
+      const expiredPel = await tx
+        .select({
+          payment_id: pembayaran.payment_id,
+          reservasi_id: pembayaran.reservasi_id,
+          user_id: reservasi.user_id,
+        })
+        .from(pembayaran)
+        .innerJoin(reservasi, eq(reservasi.reservasi_id, pembayaran.reservasi_id))
+        .where(
+          and(
+            eq(pembayaran.jenis_pembayaran, 'Pelunasan'),
+            eq(pembayaran.status, 'Menunggu'),
+            lt(pembayaran.waktu_kadaluarsa, sql`SYSDATETIMEOFFSET()`)
           )
-        `);
+        );
+
+      for (const p of expiredPel) {
+        await tx
+          .update(pembayaran)
+          .set({
+            status: 'Kadaluarsa',
+            updated_at: sql`SYSDATETIMEOFFSET()`,
+          })
+          .where(eq(pembayaran.payment_id, p.payment_id));
+
+        await tx
+          .update(detailPesanan)
+          .set({ status_item: 'Dibatalkan' })
+          .where(
+            and(
+              eq(detailPesanan.reservasi_id, p.reservasi_id),
+              eq(detailPesanan.status_item, 'Diterima')
+            )
+          );
+
+        await tx.insert(notifikasi).values({
+          user_id: p.user_id,
+          judul: 'Pelunasan Menu Kadaluarsa',
+          isi: 'Waktu pelunasan menu telah habis sehingga pesanan menu dibatalkan. Reservasi blok Anda tetap sah.',
+          is_read: false,
+        });
 
         await insertAuditLogInTx(tx, {
           actor: SYSTEM_ACTOR,
@@ -158,48 +179,44 @@ export const runExpireReservationsJob = async (): Promise<void> => {
       }
 
       // 3. Menu request Diajukan yang belum diputuskan saat H-1 terlewati
-      const settingRes = await new sql.Request(tx).query<{ setting_value: string }>(`
-        SELECT setting_value FROM dbo.system_settings WHERE setting_key = N'batas_submit_menu_hari'
-      `);
-      const batasHari = Number.parseInt(settingRes.recordset[0]?.setting_value || '1', 10) || 1;
+      const settingRes = await tx
+        .select({ setting_value: systemSettings.setting_value })
+        .from(systemSettings)
+        .where(eq(systemSettings.setting_key, 'batas_submit_menu_hari'));
+      const batasHari = Number.parseInt(settingRes[0]?.setting_value || '1', 10) || 1;
 
-      const expReqStmt = new sql.Request(tx);
-      expReqStmt.input('batas_hari', sql.Int, batasHari);
-      const expiredMenuRequests = await expReqStmt.query<{
-        order_detail_id: string;
-        nama_menu_request: string;
-        user_id: string;
-      }>(`
-        SELECT dp.order_detail_id, dp.nama_menu_request, r.user_id
-        FROM dbo.detail_pesanan dp WITH (UPDLOCK, READPAST)
-        INNER JOIN dbo.reservasi r ON r.reservasi_id = dp.reservasi_id
-        WHERE dp.menu_id IS NULL
-          AND dp.status_item = N'Diajukan'
-          AND SYSDATETIMEOFFSET() > DATEADD(DAY, -@batas_hari, r.jadwal_reservasi)
-      `);
-
-      for (const mr of expiredMenuRequests.recordset) {
-        const updMr = new sql.Request(tx);
-        updMr.input('order_detail_id', sql.UniqueIdentifier, mr.order_detail_id);
-        await updMr.query(`
-          UPDATE dbo.detail_pesanan
-          SET
-            status_item = N'Dibatalkan',
-            catatan_admin = N'Otomatis dibatalkan karena melewati batas H-1 tanpa keputusan Admin.'
-          WHERE order_detail_id = @order_detail_id
-        `);
-
-        const notifReq = new sql.Request(tx);
-        notifReq.input('user_id', sql.UniqueIdentifier, mr.user_id);
-        notifReq.input(
-          'isi',
-          sql.NVarChar(sql.MAX),
-          `Menu request '${mr.nama_menu_request}' otomatis dibatalkan karena telah melewati batas H-1.`
+      const expiredMenuRequests = await tx
+        .select({
+          order_detail_id: detailPesanan.order_detail_id,
+          nama_menu_request: detailPesanan.nama_menu_request,
+          user_id: reservasi.user_id,
+        })
+        .from(detailPesanan)
+        .innerJoin(reservasi, eq(reservasi.reservasi_id, detailPesanan.reservasi_id))
+        .where(
+          and(
+            isNull(detailPesanan.menu_id),
+            eq(detailPesanan.status_item, 'Diajukan'),
+            sql`SYSDATETIMEOFFSET() > DATEADD(DAY, -${batasHari}, ${reservasi.jadwal_reservasi})`
+          )
         );
-        await notifReq.query(`
-          INSERT INTO dbo.notifikasi (user_id, judul, isi, is_read)
-          VALUES (@user_id, N'Menu Request Dibatalkan Otomatis', @isi, 0)
-        `);
+
+      for (const mr of expiredMenuRequests) {
+        await tx
+          .update(detailPesanan)
+          .set({
+            status_item: 'Dibatalkan',
+            catatan_admin:
+              'Otomatis dibatalkan karena melewati batas H-1 tanpa keputusan Admin.',
+          })
+          .where(eq(detailPesanan.order_detail_id, mr.order_detail_id));
+
+        await tx.insert(notifikasi).values({
+          user_id: mr.user_id,
+          judul: 'Menu Request Dibatalkan Otomatis',
+          isi: `Menu request '${mr.nama_menu_request}' otomatis dibatalkan karena telah melewati batas H-1.`,
+          is_read: false,
+        });
 
         await insertAuditLogInTx(tx, {
           actor: SYSTEM_ACTOR,
@@ -210,12 +227,7 @@ export const runExpireReservationsJob = async (): Promise<void> => {
           newValues: { status_item: 'Dibatalkan', reason: 'H_MINUS_1_PASSED' },
         });
       }
-
-      await tx.commit();
-    } catch (err) {
-      await tx.rollback();
-      throw err;
-    }
+    });
   } catch (error) {
     console.error('[Job job_expire_reservations Error]', error);
   } finally {
@@ -232,66 +244,45 @@ export const runCompleteReservationsJob = async (): Promise<void> => {
   isCompleteRunning = true;
 
   try {
-    const pool = await getPool();
-    const tx = new sql.Transaction(pool);
-    await tx.begin();
-
-    try {
-      const doneRes = await new sql.Request(tx).query<{
-        reservasi_id: string;
-        user_id: string;
-      }>(`
-        SELECT reservasi_id, user_id
-        FROM dbo.reservasi WITH (UPDLOCK, READPAST)
-        WHERE status_reservasi = N'Terkonfirmasi'
-          AND jadwal_selesai <= SYSDATETIMEOFFSET()
-      `);
-
-      for (const r of doneRes.recordset) {
-        const updRes = new sql.Request(tx);
-        updRes.input('reservasi_id', sql.UniqueIdentifier, r.reservasi_id);
-        await updRes.query(`
-          UPDATE dbo.reservasi
-          SET status_reservasi = N'Selesai', updated_at = SYSDATETIMEOFFSET()
-          WHERE reservasi_id = @reservasi_id
-        `);
-
-        const updRb = new sql.Request(tx);
-        updRb.input('reservasi_id', sql.UniqueIdentifier, r.reservasi_id);
-        await updRb.query(`
-          UPDATE dbo.reservasi_blok
-          SET status_penahanan = N'Dilepas'
-          WHERE reservasi_id = @reservasi_id
-        `);
-
-        const updBm = new sql.Request(tx);
-        updBm.input('reservasi_id', sql.UniqueIdentifier, r.reservasi_id);
-        await updBm.query(`
-          UPDATE b
-          SET b.status_ketersediaan = N'Tersedia', b.updated_at = SYSDATETIMEOFFSET()
-          FROM dbo.blokmeja b
-          INNER JOIN dbo.reservasi_blok rb ON rb.blok_id = b.blok_id
-          WHERE rb.reservasi_id = @reservasi_id
-        `);
-
-        const histReq = new sql.Request(tx);
-        histReq.input('reservasi_id', sql.UniqueIdentifier, r.reservasi_id);
-        await histReq.query(`
-          INSERT INTO dbo.reservasi_status_history (reservasi_id, status_lama, status_baru, diubah_oleh)
-          VALUES (@reservasi_id, N'Terkonfirmasi', N'Selesai', NULL)
-        `);
-
-        const notifReq = new sql.Request(tx);
-        notifReq.input('user_id', sql.UniqueIdentifier, r.user_id);
-        await notifReq.query(`
-          INSERT INTO dbo.notifikasi (user_id, judul, isi, is_read)
-          VALUES (
-            @user_id,
-            N'Reservasi Selesai',
-            N'Terima kasih telah berkunjung ke Restoran Mazaya! Anda kini dapat memberikan rating dan ulasan.',
-            0
+    const db = await getDb();
+    await db.transaction(async (tx) => {
+      const doneRes = await tx
+        .select({
+          reservasi_id: reservasi.reservasi_id,
+          user_id: reservasi.user_id,
+        })
+        .from(reservasi)
+        .where(
+          and(
+            eq(reservasi.status_reservasi, 'Terkonfirmasi'),
+            lte(reservasi.jadwal_selesai, sql`SYSDATETIMEOFFSET()`)
           )
-        `);
+        );
+
+      for (const r of doneRes) {
+        await tx
+          .update(reservasi)
+          .set({
+            status_reservasi: 'Selesai',
+            updated_at: sql`SYSDATETIMEOFFSET()`,
+          })
+          .where(eq(reservasi.reservasi_id, r.reservasi_id));
+
+        await releaseReservationBlocks(tx, r.reservasi_id);
+
+        await tx.insert(reservasiStatusHistory).values({
+          reservasi_id: r.reservasi_id,
+          status_lama: 'Terkonfirmasi',
+          status_baru: 'Selesai',
+          diubah_oleh: null,
+        });
+
+        await tx.insert(notifikasi).values({
+          user_id: r.user_id,
+          judul: 'Reservasi Selesai',
+          isi: 'Terima kasih telah berkunjung ke Restoran Mazaya! Anda kini dapat memberikan rating dan ulasan.',
+          is_read: false,
+        });
 
         await insertAuditLogInTx(tx, {
           actor: SYSTEM_ACTOR,
@@ -302,12 +293,7 @@ export const runCompleteReservationsJob = async (): Promise<void> => {
           newValues: { status_reservasi: 'Selesai', reason: 'AUTO_COMPLETE_JOB' },
         });
       }
-
-      await tx.commit();
-    } catch (err) {
-      await tx.rollback();
-      throw err;
-    }
+    });
   } catch (error) {
     console.error('[Job job_complete_reservations Error]', error);
   } finally {

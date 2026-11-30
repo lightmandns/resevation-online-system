@@ -1,4 +1,14 @@
-import { getPool, sql } from '../config/db.js';
+import { and, asc, count, eq, inArray, sql, type SQL } from 'drizzle-orm';
+import {
+  getDb,
+  reservasi,
+  reservasiBlok,
+  blokmeja,
+  users,
+  pembayaran,
+  ulasan,
+  auditLog,
+} from '../db/index.js';
 
 export const dashboardRepository = {
   async getManagerSummary(filter: {
@@ -6,131 +16,158 @@ export const dashboardRepository = {
     tanggalSelesai?: string;
     status?: string;
   }) {
-    const pool = await getPool();
+    const db = await getDb();
 
     // 1. Ringkasan reservasi per status
-    const resConds: string[] = [];
-    const resReq = pool.request();
+    const resConds: SQL[] = [];
     if (filter.tanggalMulai) {
-      resConds.push('CAST(jadwal_reservasi AS DATE) >= @tanggal_mulai');
-      resReq.input('tanggal_mulai', sql.Date, filter.tanggalMulai);
+      resConds.push(
+        sql`CAST(${reservasi.jadwal_reservasi} AS DATE) >= CAST(${filter.tanggalMulai} AS DATE)`
+      );
     }
     if (filter.tanggalSelesai) {
-      resConds.push('CAST(jadwal_reservasi AS DATE) <= @tanggal_selesai');
-      resReq.input('tanggal_selesai', sql.Date, filter.tanggalSelesai);
+      resConds.push(
+        sql`CAST(${reservasi.jadwal_reservasi} AS DATE) <= CAST(${filter.tanggalSelesai} AS DATE)`
+      );
     }
     if (filter.status) {
-      resConds.push('LOWER(status_reservasi) = LOWER(@status)');
-      resReq.input('status', sql.NVarChar(25), filter.status);
+      resConds.push(sql`LOWER(${reservasi.status_reservasi}) = LOWER(${filter.status})`);
     }
-    const resWhere = resConds.length > 0 ? `WHERE ${resConds.join(' AND ')}` : '';
+    const resWhere = resConds.length > 0 ? and(...resConds) : undefined;
 
-    const reservasiSummaryRes = await resReq.query<{
-      status_reservasi: string;
-      jumlah: number;
-    }>(`
-      SELECT status_reservasi, COUNT(*) AS jumlah
-      FROM dbo.reservasi
-      ${resWhere}
-      GROUP BY status_reservasi
-    `);
+    const reservasiSummaryRows = await db
+      .select({
+        status_reservasi: reservasi.status_reservasi,
+        jumlah: count(),
+      })
+      .from(reservasi)
+      .where(resWhere)
+      .groupBy(reservasi.status_reservasi);
 
     // 2. Ringkasan pembayaran per jenis & status
-    const payConds: string[] = [];
-    const payReq = pool.request();
+    const payConds: SQL[] = [];
     if (filter.tanggalMulai) {
-      payConds.push('CAST(created_at AS DATE) >= @tanggal_mulai');
-      payReq.input('tanggal_mulai', sql.Date, filter.tanggalMulai);
+      payConds.push(
+        sql`CAST(${pembayaran.created_at} AS DATE) >= CAST(${filter.tanggalMulai} AS DATE)`
+      );
     }
     if (filter.tanggalSelesai) {
-      payConds.push('CAST(created_at AS DATE) <= @tanggal_selesai');
-      payReq.input('tanggal_selesai', sql.Date, filter.tanggalSelesai);
+      payConds.push(
+        sql`CAST(${pembayaran.created_at} AS DATE) <= CAST(${filter.tanggalSelesai} AS DATE)`
+      );
     }
-    const payWhere = payConds.length > 0 ? `WHERE ${payConds.join(' AND ')}` : '';
+    const payWhere = payConds.length > 0 ? and(...payConds) : undefined;
 
-    const paymentSummaryRes = await payReq.query<{
-      jenis_pembayaran: string;
-      status: string;
-      jumlah: number;
-      total_nominal: number;
-    }>(`
-      SELECT
-        jenis_pembayaran,
-        status,
-        COUNT(*) AS jumlah,
-        ISNULL(SUM(nominal), 0) AS total_nominal
-      FROM dbo.pembayaran
-      ${payWhere}
-      GROUP BY jenis_pembayaran, status
-    `);
+    const paymentSummaryRows = await db
+      .select({
+        jenis_pembayaran: pembayaran.jenis_pembayaran,
+        status: pembayaran.status,
+        jumlah: count(),
+        total_nominal: sql<number>`ISNULL(SUM(${pembayaran.nominal}), 0)`,
+      })
+      .from(pembayaran)
+      .where(payWhere)
+      .groupBy(pembayaran.jenis_pembayaran, pembayaran.status);
 
     // 3. Rata-rata rating keseluruhan / periode
-    const revConds: string[] = [];
-    const revReq = pool.request();
+    const revConds: SQL[] = [];
     if (filter.tanggalMulai) {
-      revConds.push('CAST(created_at AS DATE) >= @tanggal_mulai');
-      revReq.input('tanggal_mulai', sql.Date, filter.tanggalMulai);
+      revConds.push(
+        sql`CAST(${ulasan.created_at} AS DATE) >= CAST(${filter.tanggalMulai} AS DATE)`
+      );
     }
     if (filter.tanggalSelesai) {
-      revConds.push('CAST(created_at AS DATE) <= @tanggal_selesai');
-      revReq.input('tanggal_selesai', sql.Date, filter.tanggalSelesai);
+      revConds.push(
+        sql`CAST(${ulasan.created_at} AS DATE) <= CAST(${filter.tanggalSelesai} AS DATE)`
+      );
     }
-    const revWhere = revConds.length > 0 ? `WHERE ${revConds.join(' AND ')}` : '';
+    const revWhere = revConds.length > 0 ? and(...revConds) : undefined;
 
-    const ratingRes = await revReq.query<{ total_ulasan: number; rata_rata: number | null }>(`
-      SELECT COUNT(*) AS total_ulasan, AVG(CAST(rating AS FLOAT)) AS rata_rata
-      FROM dbo.ulasan
-      ${revWhere}
-    `);
+    const ratingRes = await db
+      .select({
+        total_ulasan: count(),
+        rata_rata: sql<number | null>`AVG(CAST(${ulasan.rating} AS FLOAT))`,
+      })
+      .from(ulasan)
+      .where(revWhere);
 
     // 4. Top 5 reservasi terdekat (aktif)
-    const upcomingRes = await pool.request().query<{
-      reservasi_id: string;
-      nama_customer: string;
-      jadwal_reservasi: Date;
-      jenis_layanan: string;
-      jenis_acara: string;
-      status_reservasi: string;
-      blok_list: string | null;
-    }>(`
-      SELECT TOP 5
-        r.reservasi_id,
-        u.full_name AS nama_customer,
-        r.jadwal_reservasi,
-        r.jenis_layanan,
-        r.jenis_acara,
-        r.status_reservasi,
-        (
-          SELECT STRING_AGG(b.nama_blok, N', ')
-          FROM dbo.reservasi_blok rb
-          INNER JOIN dbo.blokmeja b ON b.blok_id = rb.blok_id
-          WHERE rb.reservasi_id = r.reservasi_id
-        ) AS blok_list
-      FROM dbo.reservasi r
-      INNER JOIN dbo.users u ON u.user_id = r.user_id
-      WHERE r.status_reservasi IN (N'MenungguPembayaran', N'MenungguVerifikasi', N'Terkonfirmasi')
-      ORDER BY r.jadwal_reservasi ASC
-    `);
+    const upcomingBase = await db
+      .select({
+        reservasi_id: reservasi.reservasi_id,
+        nama_customer: users.full_name,
+        jadwal_reservasi: reservasi.jadwal_reservasi,
+        jenis_layanan: reservasi.jenis_layanan,
+        jenis_acara: reservasi.jenis_acara,
+        status_reservasi: reservasi.status_reservasi,
+      })
+      .top(5)
+      .from(reservasi)
+      .innerJoin(users, eq(users.user_id, reservasi.user_id))
+      .where(
+        inArray(reservasi.status_reservasi, [
+          'MenungguPembayaran',
+          'MenungguVerifikasi',
+          'Terkonfirmasi',
+        ])
+      )
+      .orderBy(asc(reservasi.jadwal_reservasi));
+
+    const blokMap = new Map<string, string[]>();
+    if (upcomingBase.length > 0) {
+      const ids = upcomingBase.map((u) => u.reservasi_id);
+      const blokRows = await db
+        .select({
+          reservasi_id: reservasiBlok.reservasi_id,
+          nama_blok: blokmeja.nama_blok,
+        })
+        .from(reservasiBlok)
+        .innerJoin(blokmeja, eq(blokmeja.blok_id, reservasiBlok.blok_id))
+        .where(inArray(reservasiBlok.reservasi_id, ids));
+
+      for (const br of blokRows) {
+        const arr = blokMap.get(br.reservasi_id) ?? [];
+        arr.push(br.nama_blok);
+        blokMap.set(br.reservasi_id, arr);
+      }
+    }
+
+    const upcomingReservations = upcomingBase.map((u) => {
+      const names = blokMap.get(u.reservasi_id);
+      return {
+        ...u,
+        blok_list: names && names.length > 0 ? names.join(', ') : null,
+      };
+    });
 
     // 5. Jumlah perubahan audit log 7 hari terakhir
-    const auditRes = await pool.request().query<{ cnt: number }>(`
-      SELECT COUNT(*) AS cnt
-      FROM dbo.audit_log
-      WHERE action_type IN (N'INSERT', N'UPDATE', N'DELETE')
-        AND created_at >= DATEADD(DAY, -7, SYSDATETIMEOFFSET())
-    `);
+    const auditRes = await db
+      .select({ cnt: count() })
+      .from(auditLog)
+      .where(
+        and(
+          inArray(auditLog.action_type, ['INSERT', 'UPDATE', 'DELETE']),
+          sql`${auditLog.created_at} >= DATEADD(DAY, -7, SYSDATETIMEOFFSET())`
+        )
+      );
 
+    const rawAvg = ratingRes[0]?.rata_rata;
     return {
-      reservasiSummary: reservasiSummaryRes.recordset,
-      paymentSummary: paymentSummaryRes.recordset,
-      totalUlasan: ratingRes.recordset[0]?.total_ulasan ?? 0,
+      reservasiSummary: reservasiSummaryRows.map((r) => ({
+        status_reservasi: r.status_reservasi,
+        jumlah: Number(r.jumlah),
+      })),
+      paymentSummary: paymentSummaryRows.map((p) => ({
+        jenis_pembayaran: p.jenis_pembayaran,
+        status: p.status,
+        jumlah: Number(p.jumlah),
+        total_nominal: Number(p.total_nominal ?? 0),
+      })),
+      totalUlasan: Number(ratingRes[0]?.total_ulasan ?? 0),
       rataRataRating:
-        ratingRes.recordset[0]?.rata_rata !== null &&
-        ratingRes.recordset[0]?.rata_rata !== undefined
-          ? Number(ratingRes.recordset[0].rata_rata.toFixed(2))
-          : 0,
-      upcomingReservations: upcomingRes.recordset,
-      perubahan7Hari: auditRes.recordset[0]?.cnt ?? 0,
+        rawAvg !== null && rawAvg !== undefined ? Number(Number(rawAvg).toFixed(2)) : 0,
+      upcomingReservations,
+      perubahan7Hari: Number(auditRes[0]?.cnt ?? 0),
     };
   },
 };

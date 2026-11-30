@@ -1,4 +1,5 @@
-import { getPool, sql } from '../config/db.js';
+import { and, count, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
+import { getDb, auditLog, users, roles } from '../db/index.js';
 
 export interface AuditLogRow {
   log_id: string;
@@ -23,6 +24,14 @@ const SECURITY_ACTION_TYPES = [
   'SETTING_UPDATED',
 ];
 
+const DATA_CHANGE_ACTION_TYPES = [
+  'INSERT',
+  'UPDATE',
+  'DELETE',
+  'PAYMENT_VERIFIED',
+  'SETTING_UPDATED',
+];
+
 export const auditLogRepository = {
   async list(filter: {
     securityOnly: boolean;
@@ -34,102 +43,85 @@ export const auditLogRepository = {
     offset: number;
     perPage: number;
   }): Promise<{ rows: AuditLogRow[]; total: number }> {
-    const pool = await getPool();
-    const conditions: string[] = [];
-    const countReq = pool.request();
-    const dataReq = pool.request();
-
-    if (filter.securityOnly) {
-      const inList = SECURITY_ACTION_TYPES.map((t) => `N'${t}'`).join(', ');
-      conditions.push(`a.action_type IN (${inList})`);
-    } else {
-      conditions.push("a.action_type IN (N'INSERT', N'UPDATE', N'DELETE', N'PAYMENT_VERIFIED', N'SETTING_UPDATED')");
-    }
+    const db = await getDb();
+    const conditions: SQL[] = [
+      inArray(
+        auditLog.action_type,
+        filter.securityOnly ? SECURITY_ACTION_TYPES : DATA_CHANGE_ACTION_TYPES
+      ),
+    ];
 
     if (filter.resourceType) {
-      conditions.push('LOWER(a.resource_type) = LOWER(@resource_type)');
-      countReq.input('resource_type', sql.NVarChar(50), filter.resourceType);
-      dataReq.input('resource_type', sql.NVarChar(50), filter.resourceType);
+      conditions.push(sql`LOWER(${auditLog.resource_type}) = LOWER(${filter.resourceType})`);
     }
-
     if (filter.actionType) {
-      conditions.push('UPPER(a.action_type) = UPPER(@action_type)');
-      countReq.input('action_type', sql.NVarChar(50), filter.actionType);
-      dataReq.input('action_type', sql.NVarChar(50), filter.actionType);
+      conditions.push(sql`UPPER(${auditLog.action_type}) = UPPER(${filter.actionType})`);
     }
-
     if (filter.userId) {
-      conditions.push('a.user_id = @user_id');
-      countReq.input('user_id', sql.UniqueIdentifier, filter.userId);
-      dataReq.input('user_id', sql.UniqueIdentifier, filter.userId);
+      conditions.push(eq(auditLog.user_id, filter.userId));
     }
-
     if (filter.tanggalDari) {
-      conditions.push('CAST(a.created_at AS DATE) >= @tanggal_dari');
-      countReq.input('tanggal_dari', sql.Date, filter.tanggalDari);
-      dataReq.input('tanggal_dari', sql.Date, filter.tanggalDari);
+      conditions.push(sql`CAST(${auditLog.created_at} AS DATE) >= CAST(${filter.tanggalDari} AS DATE)`);
     }
-
     if (filter.tanggalSampai) {
-      conditions.push('CAST(a.created_at AS DATE) <= @tanggal_sampai');
-      countReq.input('tanggal_sampai', sql.Date, filter.tanggalSampai);
-      dataReq.input('tanggal_sampai', sql.Date, filter.tanggalSampai);
+      conditions.push(sql`CAST(${auditLog.created_at} AS DATE) <= CAST(${filter.tanggalSampai} AS DATE)`);
     }
 
-    const whereClause = `WHERE ${conditions.join(' AND ')}`;
+    const whereCond = and(...conditions);
 
-    const countRes = await countReq.query<{ total: number }>(`
-      SELECT COUNT(*) AS total FROM dbo.audit_log a ${whereClause}
-    `);
-    const total = countRes.recordset[0]?.total ?? 0;
+    const countRes = await db.select({ total: count() }).from(auditLog).where(whereCond);
+    const total = Number(countRes[0]?.total ?? 0);
 
-    dataReq.input('offset', sql.Int, filter.offset);
-    dataReq.input('perPage', sql.Int, filter.perPage);
+    const rows = await db
+      .select({
+        log_id: auditLog.log_id,
+        user_id: auditLog.user_id,
+        user_email: auditLog.user_email,
+        role_name: roles.role_name,
+        action_type: auditLog.action_type,
+        resource_type: auditLog.resource_type,
+        resource_id: auditLog.resource_id,
+        ip_address: auditLog.ip_address,
+        created_at: auditLog.created_at,
+      })
+      .from(auditLog)
+      .leftJoin(users, eq(users.user_id, auditLog.user_id))
+      .leftJoin(roles, eq(roles.role_id, users.role_id))
+      .where(whereCond)
+      .orderBy(desc(auditLog.created_at))
+      .offset(filter.offset)
+      .fetch(filter.perPage);
 
-    const dataRes = await dataReq.query<AuditLogRow>(`
-      SELECT
-        a.log_id,
-        a.user_id,
-        a.user_email,
-        r.role_name,
-        a.action_type,
-        a.resource_type,
-        a.resource_id,
-        a.ip_address,
-        a.created_at
-      FROM dbo.audit_log a
-      LEFT JOIN dbo.users u ON u.user_id = a.user_id
-      LEFT JOIN dbo.roles r ON r.role_id = u.role_id
-      ${whereClause}
-      ORDER BY a.created_at DESC
-      OFFSET @offset ROWS FETCH NEXT @perPage ROWS ONLY
-    `);
-
-    return { rows: dataRes.recordset, total };
+    return {
+      rows: rows.map((r) => ({
+        ...r,
+        old_values: null,
+        new_values: null,
+      })),
+      total,
+    };
   },
 
   async findById(logId: string): Promise<AuditLogRow | null> {
-    const pool = await getPool();
-    const req = pool.request();
-    req.input('log_id', sql.UniqueIdentifier, logId);
-    const res = await req.query<AuditLogRow>(`
-      SELECT
-        a.log_id,
-        a.user_id,
-        a.user_email,
-        r.role_name,
-        a.action_type,
-        a.resource_type,
-        a.resource_id,
-        a.old_values,
-        a.new_values,
-        a.ip_address,
-        a.created_at
-      FROM dbo.audit_log a
-      LEFT JOIN dbo.users u ON u.user_id = a.user_id
-      LEFT JOIN dbo.roles r ON r.role_id = u.role_id
-      WHERE a.log_id = @log_id
-    `);
-    return res.recordset[0] ?? null;
+    const db = await getDb();
+    const rows = await db
+      .select({
+        log_id: auditLog.log_id,
+        user_id: auditLog.user_id,
+        user_email: auditLog.user_email,
+        role_name: roles.role_name,
+        action_type: auditLog.action_type,
+        resource_type: auditLog.resource_type,
+        resource_id: auditLog.resource_id,
+        old_values: auditLog.old_values,
+        new_values: auditLog.new_values,
+        ip_address: auditLog.ip_address,
+        created_at: auditLog.created_at,
+      })
+      .from(auditLog)
+      .leftJoin(users, eq(users.user_id, auditLog.user_id))
+      .leftJoin(roles, eq(roles.role_id, users.role_id))
+      .where(eq(auditLog.log_id, logId));
+    return rows[0] ?? null;
   },
 };

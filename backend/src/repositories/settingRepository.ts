@@ -1,4 +1,5 @@
-import { getPool, sql } from '../config/db.js';
+import { eq, sql } from 'drizzle-orm';
+import { getDb, systemSettings } from '../db/index.js';
 import { AuditActor, insertAuditLogInTx } from '../utils/auditHelper.js';
 
 export interface SystemSettingRow {
@@ -10,13 +11,16 @@ export interface SystemSettingRow {
 
 export const settingRepository = {
   async getAll(): Promise<Record<string, string>> {
-    const pool = await getPool();
-    const res = await pool.request().query<SystemSettingRow>(`
-      SELECT setting_key, setting_value
-      FROM dbo.system_settings
-    `);
+    const db = await getDb();
+    const rows = await db
+      .select({
+        setting_key: systemSettings.setting_key,
+        setting_value: systemSettings.setting_value,
+      })
+      .from(systemSettings);
+
     const map: Record<string, string> = {};
-    for (const row of res.recordset) {
+    for (const row of rows) {
       map[row.setting_key] = row.setting_value;
     }
     return map;
@@ -28,26 +32,30 @@ export const settingRepository = {
     userId: string,
     actor: AuditActor
   ): Promise<Record<string, string>> {
-    const pool = await getPool();
-    const tx = new sql.Transaction(pool);
-    await tx.begin();
-
-    try {
+    const db = await getDb();
+    return db.transaction(async (tx) => {
       for (const [key, value] of Object.entries(updates)) {
-        const req = new sql.Request(tx);
-        req.input('key', sql.NVarChar(50), key);
-        req.input('val', sql.NVarChar(sql.MAX), value);
-        req.input('uid', sql.UniqueIdentifier, userId);
+        const existing = await tx
+          .select({ setting_key: systemSettings.setting_key })
+          .from(systemSettings)
+          .where(eq(systemSettings.setting_key, key));
 
-        await req.query(`
-          IF EXISTS (SELECT 1 FROM dbo.system_settings WHERE setting_key = @key)
-            UPDATE dbo.system_settings
-            SET setting_value = @val, updated_by = @uid, updated_at = SYSDATETIMEOFFSET()
-            WHERE setting_key = @key
-          ELSE
-            INSERT INTO dbo.system_settings (setting_key, setting_value, updated_by)
-            VALUES (@key, @val, @uid)
-        `);
+        if (existing.length > 0) {
+          await tx
+            .update(systemSettings)
+            .set({
+              setting_value: value,
+              updated_by: userId,
+              updated_at: sql`SYSDATETIMEOFFSET()`,
+            })
+            .where(eq(systemSettings.setting_key, key));
+        } else {
+          await tx.insert(systemSettings).values({
+            setting_key: key,
+            setting_value: value,
+            updated_by: userId,
+          });
+        }
       }
 
       const newSettings = { ...oldSettings, ...updates };
@@ -60,11 +68,7 @@ export const settingRepository = {
         newValues: newSettings,
       });
 
-      await tx.commit();
       return newSettings;
-    } catch (error) {
-      await tx.rollback();
-      throw error;
-    }
+    });
   },
 };

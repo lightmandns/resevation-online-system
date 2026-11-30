@@ -1,4 +1,11 @@
-import { getPool, sql } from '../config/db.js';
+import { and, count, eq, gt, isNull, sql } from 'drizzle-orm';
+import {
+  getDb,
+  users,
+  roles,
+  failedLoginAttempts,
+  passwordResetTokens,
+} from '../db/index.js';
 
 export interface AuthUserRow {
   user_id: string;
@@ -22,63 +29,49 @@ export interface PasswordResetTokenRow {
   used_at: Date | null;
 }
 
+const authUserSelection = {
+  user_id: users.user_id,
+  role_id: users.role_id,
+  role_name: roles.role_name,
+  full_name: users.full_name,
+  email: users.email,
+  password_hash: users.password_hash,
+  phone_number: users.phone_number,
+  is_active: users.is_active,
+  last_login_at: users.last_login_at,
+  created_at: users.created_at,
+  updated_at: users.updated_at,
+};
+
 export const authRepository = {
   async findUserByEmail(email: string): Promise<AuthUserRow | null> {
-    const pool = await getPool();
-    const req = pool.request();
-    req.input('email', sql.NVarChar(150), email.trim().toLowerCase());
-    const result = await req.query<AuthUserRow>(`
-      SELECT
-        u.user_id,
-        u.role_id,
-        r.role_name,
-        u.full_name,
-        u.email,
-        u.password_hash,
-        u.phone_number,
-        u.is_active,
-        u.last_login_at,
-        u.created_at,
-        u.updated_at
-      FROM dbo.users u
-      INNER JOIN dbo.roles r ON r.role_id = u.role_id
-      WHERE LOWER(u.email) = @email
-    `);
-    return result.recordset[0] ?? null;
+    const db = await getDb();
+    const normalized = email.trim().toLowerCase();
+    const rows = await db
+      .select(authUserSelection)
+      .from(users)
+      .innerJoin(roles, eq(roles.role_id, users.role_id))
+      .where(sql`LOWER(${users.email}) = ${normalized}`);
+    return rows[0] ?? null;
   },
 
   async findUserById(userId: string): Promise<AuthUserRow | null> {
-    const pool = await getPool();
-    const req = pool.request();
-    req.input('user_id', sql.UniqueIdentifier, userId);
-    const result = await req.query<AuthUserRow>(`
-      SELECT
-        u.user_id,
-        u.role_id,
-        r.role_name,
-        u.full_name,
-        u.email,
-        u.password_hash,
-        u.phone_number,
-        u.is_active,
-        u.last_login_at,
-        u.created_at,
-        u.updated_at
-      FROM dbo.users u
-      INNER JOIN dbo.roles r ON r.role_id = u.role_id
-      WHERE u.user_id = @user_id
-    `);
-    return result.recordset[0] ?? null;
+    const db = await getDb();
+    const rows = await db
+      .select(authUserSelection)
+      .from(users)
+      .innerJoin(roles, eq(roles.role_id, users.role_id))
+      .where(eq(users.user_id, userId));
+    return rows[0] ?? null;
   },
 
   async findRoleIdByName(roleName: string): Promise<number | null> {
-    const pool = await getPool();
-    const req = pool.request();
-    req.input('role_name', sql.NVarChar(30), roleName);
-    const result = await req.query<{ role_id: number }>(`
-      SELECT role_id FROM dbo.roles WHERE LOWER(role_name) = LOWER(@role_name)
-    `);
-    return result.recordset[0]?.role_id ?? null;
+    const db = await getDb();
+    const rows = await db
+      .select({ role_id: roles.role_id })
+      .from(roles)
+      .where(sql`LOWER(${roles.role_name}) = LOWER(${roleName})`);
+    return rows[0]?.role_id ?? null;
   },
 
   async createCustomer(data: {
@@ -88,21 +81,20 @@ export const authRepository = {
     phone_number: string;
     password_hash: string;
   }): Promise<AuthUserRow> {
-    const pool = await getPool();
-    const req = pool.request();
-    req.input('role_id', sql.Int, data.role_id);
-    req.input('full_name', sql.NVarChar(100), data.full_name);
-    req.input('email', sql.NVarChar(150), data.email);
-    req.input('phone_number', sql.NVarChar(20), data.phone_number);
-    req.input('password_hash', sql.NVarChar(255), data.password_hash);
+    const db = await getDb();
+    const inserted = await db
+      .insert(users)
+      .output({ user_id: users.user_id })
+      .values({
+        role_id: data.role_id,
+        full_name: data.full_name,
+        email: data.email,
+        phone_number: data.phone_number,
+        password_hash: data.password_hash,
+        is_active: true,
+      });
 
-    const inserted = await req.query<{ user_id: string }>(`
-      INSERT INTO dbo.users (role_id, full_name, email, phone_number, password_hash, is_active)
-      OUTPUT INSERTED.user_id
-      VALUES (@role_id, @full_name, @email, @phone_number, @password_hash, 1)
-    `);
-
-    const createdId = inserted.recordset[0].user_id;
+    const createdId = inserted[0].user_id;
     const created = await this.findUserById(createdId);
     if (!created) {
       throw new Error('Gagal membaca data akun yang baru dibuat.');
@@ -111,41 +103,31 @@ export const authRepository = {
   },
 
   async updateLastLogin(userId: string): Promise<void> {
-    const pool = await getPool();
-    const req = pool.request();
-    req.input('user_id', sql.UniqueIdentifier, userId);
-    await req.query(`
-      UPDATE dbo.users
-      SET last_login_at = SYSDATETIMEOFFSET()
-      WHERE user_id = @user_id
-    `);
+    const db = await getDb();
+    await db
+      .update(users)
+      .set({ last_login_at: sql`SYSDATETIMEOFFSET()` })
+      .where(eq(users.user_id, userId));
   },
 
   async updateProfile(
     userId: string,
     data: { full_name: string; phone_number: string; password_hash?: string }
   ): Promise<AuthUserRow | null> {
-    const pool = await getPool();
-    const req = pool.request();
-    req.input('user_id', sql.UniqueIdentifier, userId);
-    req.input('full_name', sql.NVarChar(100), data.full_name);
-    req.input('phone_number', sql.NVarChar(20), data.phone_number);
-
+    const db = await getDb();
+    const updatePayload: {
+      full_name: string;
+      phone_number: string;
+      password_hash?: string;
+    } = {
+      full_name: data.full_name,
+      phone_number: data.phone_number,
+    };
     if (data.password_hash) {
-      req.input('password_hash', sql.NVarChar(255), data.password_hash);
-      await req.query(`
-        UPDATE dbo.users
-        SET full_name = @full_name, phone_number = @phone_number, password_hash = @password_hash
-        WHERE user_id = @user_id
-      `);
-    } else {
-      await req.query(`
-        UPDATE dbo.users
-        SET full_name = @full_name, phone_number = @phone_number
-        WHERE user_id = @user_id
-      `);
+      updatePayload.password_hash = data.password_hash;
     }
 
+    await db.update(users).set(updatePayload).where(eq(users.user_id, userId));
     return this.findUserById(userId);
   },
 
@@ -153,37 +135,34 @@ export const authRepository = {
   // FAILED LOGIN ATTEMPTS (Lockout 3x gagal / 15 menit)
   // ==========================================================================
   async countRecentFailedLogins(email: string, windowMinutes = 15): Promise<number> {
-    const pool = await getPool();
-    const req = pool.request();
-    req.input('email', sql.NVarChar(150), email.trim().toLowerCase());
-    req.input('window_minutes', sql.Int, windowMinutes);
-    const result = await req.query<{ cnt: number }>(`
-      SELECT COUNT(*) AS cnt
-      FROM dbo.failed_login_attempts
-      WHERE LOWER(email) = @email
-        AND created_at >= DATEADD(MINUTE, -@window_minutes, SYSDATETIMEOFFSET())
-    `);
-    return result.recordset[0]?.cnt ?? 0;
+    const db = await getDb();
+    const normalized = email.trim().toLowerCase();
+    const result = await db
+      .select({ cnt: count() })
+      .from(failedLoginAttempts)
+      .where(
+        and(
+          sql`LOWER(${failedLoginAttempts.email}) = ${normalized}`,
+          sql`${failedLoginAttempts.created_at} >= DATEADD(MINUTE, -${windowMinutes}, SYSDATETIMEOFFSET())`
+        )
+      );
+    return Number(result[0]?.cnt ?? 0);
   },
 
   async recordFailedLogin(email: string, ipAddress: string): Promise<void> {
-    const pool = await getPool();
-    const req = pool.request();
-    req.input('email', sql.NVarChar(150), email.trim().toLowerCase());
-    req.input('ip_address', sql.VarChar(45), ipAddress.slice(0, 45));
-    await req.query(`
-      INSERT INTO dbo.failed_login_attempts (email, ip_address)
-      VALUES (@email, @ip_address)
-    `);
+    const db = await getDb();
+    await db.insert(failedLoginAttempts).values({
+      email: email.trim().toLowerCase(),
+      ip_address: ipAddress.slice(0, 45),
+    });
   },
 
   async clearFailedLogins(email: string): Promise<void> {
-    const pool = await getPool();
-    const req = pool.request();
-    req.input('email', sql.NVarChar(150), email.trim().toLowerCase());
-    await req.query(`
-      DELETE FROM dbo.failed_login_attempts WHERE LOWER(email) = @email
-    `);
+    const db = await getDb();
+    const normalized = email.trim().toLowerCase();
+    await db
+      .delete(failedLoginAttempts)
+      .where(sql`LOWER(${failedLoginAttempts.email}) = ${normalized}`);
   },
 
   // ==========================================================================
@@ -194,29 +173,33 @@ export const authRepository = {
     tokenHash: string,
     expiresAt: Date
   ): Promise<void> {
-    const pool = await getPool();
-    const req = pool.request();
-    req.input('user_id', sql.UniqueIdentifier, userId);
-    req.input('token_hash', sql.NVarChar(255), tokenHash);
-    req.input('expires_at', sql.DateTimeOffset(0), expiresAt);
-    await req.query(`
-      INSERT INTO dbo.password_reset_tokens (user_id, token_hash, expires_at)
-      VALUES (@user_id, @token_hash, @expires_at)
-    `);
+    const db = await getDb();
+    await db.insert(passwordResetTokens).values({
+      user_id: userId,
+      token_hash: tokenHash,
+      expires_at: expiresAt,
+    });
   },
 
   async findValidResetToken(tokenHash: string): Promise<PasswordResetTokenRow | null> {
-    const pool = await getPool();
-    const req = pool.request();
-    req.input('token_hash', sql.NVarChar(255), tokenHash);
-    const result = await req.query<PasswordResetTokenRow>(`
-      SELECT token_id, user_id, token_hash, expires_at, used_at
-      FROM dbo.password_reset_tokens
-      WHERE token_hash = @token_hash
-        AND used_at IS NULL
-        AND expires_at > SYSDATETIMEOFFSET()
-    `);
-    return result.recordset[0] ?? null;
+    const db = await getDb();
+    const rows = await db
+      .select({
+        token_id: passwordResetTokens.token_id,
+        user_id: passwordResetTokens.user_id,
+        token_hash: passwordResetTokens.token_hash,
+        expires_at: passwordResetTokens.expires_at,
+        used_at: passwordResetTokens.used_at,
+      })
+      .from(passwordResetTokens)
+      .where(
+        and(
+          eq(passwordResetTokens.token_hash, tokenHash),
+          isNull(passwordResetTokens.used_at),
+          gt(passwordResetTokens.expires_at, sql`SYSDATETIMEOFFSET()`)
+        )
+      );
+    return rows[0] ?? null;
   },
 
   async consumeResetTokenAndUpdatePassword(
@@ -224,32 +207,17 @@ export const authRepository = {
     userId: string,
     passwordHash: string
   ): Promise<void> {
-    const pool = await getPool();
-    const tx = new sql.Transaction(pool);
-    await tx.begin();
+    const db = await getDb();
+    await db.transaction(async (tx) => {
+      await tx
+        .update(passwordResetTokens)
+        .set({ used_at: sql`SYSDATETIMEOFFSET()` })
+        .where(eq(passwordResetTokens.token_id, tokenId));
 
-    try {
-      const tokenReq = new sql.Request(tx);
-      tokenReq.input('token_id', sql.UniqueIdentifier, tokenId);
-      await tokenReq.query(`
-        UPDATE dbo.password_reset_tokens
-        SET used_at = SYSDATETIMEOFFSET()
-        WHERE token_id = @token_id
-      `);
-
-      const userReq = new sql.Request(tx);
-      userReq.input('user_id', sql.UniqueIdentifier, userId);
-      userReq.input('password_hash', sql.NVarChar(255), passwordHash);
-      await userReq.query(`
-        UPDATE dbo.users
-        SET password_hash = @password_hash
-        WHERE user_id = @user_id
-      `);
-
-      await tx.commit();
-    } catch (error) {
-      await tx.rollback();
-      throw error;
-    }
+      await tx
+        .update(users)
+        .set({ password_hash: passwordHash })
+        .where(eq(users.user_id, userId));
+    });
   },
 };
