@@ -1,0 +1,116 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  }
+
+  body {
+    @apply bg-cream-100 text-sage-900;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: 'DM Serif Display', Georgia, serif;
+  }
+}
+
+@layer components {
+  .btn-primary {
+    @apply inline-flex items-center justify-center gap-2 rounded-full bg-sage-600 px-5 py-2.5 text-sm font-semibold text-cream-50 shadow-soft transition-all duration-300 hover:bg-sage-700 hover:-translate-y-0.5 hover:shadow-card active:translate-y-0 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:translate-y-0;
+  }
+
+  .btn-gold {
+    @apply relative overflow-hidden inline-flex items-center justify-center gap-2 rounded-full bg-gradient-to-r from-gold-500 via-gold-400 to-gold-500 px-5 py-2.5 text-sm font-bold text-sage-900 shadow-gold transition-all duration-300 hover:brightness-105 hover:-translate-y-0.5 active:translate-y-0 disabled:opacity-50 disabled:cursor-not-allowed;
+  }
+
+  .btn-outline {
+    @apply inline-flex items-center justify-center gap-2 rounded-full border border-sage-500/35 bg-cream-50/90 px-5 py-2.5 text-sm font-semibold text-sage-800 transition-all duration-300 hover:border-gold-500 hover:bg-sage-50 hover:-translate-y-0.5 active:translate-y-0 disabled:opacity-50 disabled:cursor-not-allowed;
+  }
+
+  .btn-danger {
+    @apply inline-flex items-center justify-center gap-2 rounded-full bg-red-600 px-5 py-2.5 text-sm font-semibold text-white transition-all duration-200 hover:bg-red-700 disabled:opacity-50 disabled:cursor-not-allowed;
+  }
+
+  .input-field {
+    @apply w-full rounded-xl border border-cream-300 bg-cream-50 px-3.5 py-2.5 text-sm text-sage-900 placeholder:text-sage-500/60 transition-colors focus:border-gold-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-gold-400/25 disabled:bg-cream-200/60 disabled:cursor-not-allowed;
+  }
+
+  .label-field {
+    @apply mb-1.5 block text-xs font-bold uppercase tracking-wider text-sage-700;
+  }
+
+  .surface-card {
+    @apply rounded-2xl border border-cream-300/80 bg-cream-50 shadow-soft transition-all duration-300;
+  }
+
+  .section-kicker {
+    @apply inline-flex items-center gap-2 text-[11px] font-extrabold uppercase tracking-[0.22em] text-gold-600;
+  }
+}
+
+/* Shimmer skeleton animation */
+@keyframes shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.skeleton-shimmer {
+  background: linear-gradient(90deg, #efe9dc 25%, #faf7f0 50%, #efe9dc 75%);
+  background-size: 200% 100%;
+  animation: shimmer 1.6s infinite linear;
+}
+
+/* Smooth ambient Ken Burns zoom for Hero background (starts at scale 1.05 so blur edges never bleed) */
+@keyframes kenburns {
+  0% {
+    transform: scale(1.05) translate3d(0, 0, 0);
+  }
+  50% {
+    transform: scale(1.13) translate3d(-1.2%, -0.8%, 0);
+  }
+  100% {
+    transform: scale(1.05) translate3d(0, 0, 0);
+  }
+}
+
+.animate-kenburns {
+  animation: kenburns 26s ease-in-out infinite;
+  will-change: transform;
+}
+
+/* Periodic soft metallic sheen across primary gold CTA */
+@keyframes goldSheen {
+  0%, 72% {
+    transform: translateX(-140%) skewX(-18deg);
+  }
+  100% {
+    transform: translateX(220%) skewX(-18deg);
+  }
+}
+
+.animate-gold-sheen {
+  animation: goldSheen 4.8s ease-in-out infinite;
+}
+
+/* Clean print formatting for reservation receipt */
+@media print {
+  body {
+    background: #ffffff !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+  .print-receipt {
+    box-shadow: none !important;
+    border: 1px solid #d1d5db !important;
+    margin: 0 !important;
+    max-width: 100% !important;
+  }
+}
