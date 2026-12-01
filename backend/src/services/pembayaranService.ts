@@ -229,9 +229,67 @@ export const pembayaranService = {
       jenis = normalizeJenis(rawJenis);
     }
 
-    const rows = await pembayaranRepository.listByReservation(reservasiId, jenis);
+    let rows = await pembayaranRepository.listByReservation(reservasiId, jenis);
     if (rows.length === 0) {
       throw new ServiceError(404, 'ERR-DATA-01', 'Belum ada data pembayaran untuk reservasi ini.');
+    }
+
+    // Sinkronisasi otomatis status ke Midtrans untuk pembayaran VA yang masih Menunggu
+    const pendingVaRows = rows.filter((r) => r.status === 'Menunggu' && Boolean(r.kode_va));
+    if (pendingVaRows.length > 0) {
+      let syncedAny = false;
+      const syncActor: AuditActor = {
+        userId: requester.userId,
+        userEmail: 'midtrans-status-sync',
+        ipAddress: '127.0.0.1',
+      };
+
+      for (const row of pendingVaRows) {
+        const statusInfo = await midtransClient.getTransactionStatus(row.payment_id);
+        if (!statusInfo || statusInfo.transactionStatus === 'pending') continue;
+
+        let outcome: 'PAID' | 'FAILED' | 'EXPIRED' | 'AMOUNT_MISMATCH' | null = null;
+        let catatan: string | undefined;
+
+        const parsedGross = Number.parseFloat(statusInfo.grossAmount);
+        if (
+          (statusInfo.transactionStatus === 'settlement' ||
+            statusInfo.transactionStatus === 'capture') &&
+          !Number.isNaN(parsedGross) &&
+          Math.abs(parsedGross - Number(row.nominal)) > 0.01
+        ) {
+          outcome = 'AMOUNT_MISMATCH';
+          catatan = `Nominal Midtrans (${statusInfo.grossAmount}) tidak sesuai tagihan (${row.nominal}).`;
+        } else if (
+          statusInfo.transactionStatus === 'settlement' ||
+          statusInfo.transactionStatus === 'capture'
+        ) {
+          outcome = 'PAID';
+        } else if (
+          statusInfo.transactionStatus === 'deny' ||
+          statusInfo.transactionStatus === 'cancel' ||
+          statusInfo.transactionStatus === 'failure'
+        ) {
+          outcome = 'FAILED';
+        } else if (statusInfo.transactionStatus === 'expire') {
+          outcome = 'EXPIRED';
+        }
+
+        if (outcome) {
+          await pembayaranRepository.processGatewayCallback({
+            paymentId: row.payment_id,
+            referensiTransaksi: statusInfo.transactionId || row.referensi_transaksi || '',
+            outcome,
+            catatan,
+            actor: syncActor,
+          });
+          syncedAny = true;
+        }
+      }
+
+      if (syncedAny) {
+        rows = await pembayaranRepository.listByReservation(reservasiId, jenis);
+      }
     }
 
     return rows.map(formatPayment);
@@ -250,6 +308,14 @@ export const pembayaranService = {
     const statusCode = String(body.status_code ?? '').trim();
     const grossAmount = String(body.gross_amount ?? '').trim();
     const signatureKey = String(body.signature_key ?? '').trim();
+
+    // 0. Terima payload uji coba "Test notification URL" dari Dashboard Midtrans Sandbox (tanpa mengubah DB)
+    if (
+      process.env.MIDTRANS_IS_PRODUCTION !== 'true' &&
+      orderId.toLowerCase().startsWith('payment_notif_test_')
+    ) {
+      return { hasil: 'diabaikan' };
+    }
 
     // 1. Verifikasi signature_key SHA-512 Midtrans
     const isValidSig = midtransClient.verifySignatureKey({
