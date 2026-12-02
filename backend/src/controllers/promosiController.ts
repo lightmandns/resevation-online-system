@@ -4,6 +4,8 @@ import { promosiService } from '../services/promosiService.js';
 import { sendSuccess, sendPaginated, sendError } from '../utils/apiResponse.js';
 import { getClientIp, ServiceError } from '../utils/errors.js';
 import { AuditActor } from '../utils/auditHelper.js';
+import { parseBodyOrImageMultipart, saveMediaImageFile } from '../utils/multipartUpload.js';
+import { deleteSupabaseObjectByUrl } from '../utils/supabaseStorage.js';
 
 const getActor = (req: V1AuthRequest): AuditActor => ({
   userId: req.v1User?.user_id ?? null,
@@ -73,10 +75,17 @@ export const createPromotion = async (req: V1AuthRequest, res: Response): Promis
           }
         }
      } */
+  let uploadedUrl: string | null = null;
   try {
-    const data = await promosiService.create(req.body ?? {}, getActor(req));
+    const { body, file } = await parseBodyOrImageMultipart(req, 'foto');
+    if (file) {
+      uploadedUrl = await saveMediaImageFile(file.buffer, file.extension, 'promotions');
+      body.gambar_url = uploadedUrl;
+    }
+    const data = await promosiService.create(body, getActor(req));
     sendSuccess(res, data, 'Promosi berhasil ditambahkan.', 201);
   } catch (error) {
+    if (uploadedUrl) void deleteSupabaseObjectByUrl(uploadedUrl);
     handleError(res, 'E39 createPromotion', error, true);
   }
 };
@@ -92,10 +101,17 @@ export const updatePromotion = async (req: V1AuthRequest, res: Response): Promis
           }
         }
      } */
+  let uploadedUrl: string | null = null;
   try {
-    const data = await promosiService.update(String(req.params.id), req.body ?? {}, getActor(req));
+    const { body, file } = await parseBodyOrImageMultipart(req, 'foto');
+    if (file) {
+      uploadedUrl = await saveMediaImageFile(file.buffer, file.extension, 'promotions');
+      body.gambar_url = uploadedUrl;
+    }
+    const data = await promosiService.update(String(req.params.id), body, getActor(req));
     sendSuccess(res, data, 'Promosi berhasil diperbarui.');
   } catch (error) {
+    if (uploadedUrl) void deleteSupabaseObjectByUrl(uploadedUrl);
     handleError(res, 'E40 updatePromotion', error, true);
   }
 };

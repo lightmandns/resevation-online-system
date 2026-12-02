@@ -4,6 +4,8 @@ import { menuService } from '../services/menuService.js';
 import { sendSuccess, sendPaginated, sendError } from '../utils/apiResponse.js';
 import { getClientIp, ServiceError } from '../utils/errors.js';
 import { AuditActor } from '../utils/auditHelper.js';
+import { parseBodyOrImageMultipart, saveMediaImageFile } from '../utils/multipartUpload.js';
+import { deleteSupabaseObjectByUrl } from '../utils/supabaseStorage.js';
 
 const getActor = (req: V1AuthRequest): AuditActor => ({
   userId: req.v1User?.user_id ?? null,
@@ -104,10 +106,17 @@ export const createMenu = async (req: V1AuthRequest, res: Response): Promise<voi
           }
         }
      } */
+  let uploadedUrl: string | null = null;
   try {
-    const data = await menuService.create(req.body ?? {}, getActor(req));
+    const { body, file } = await parseBodyOrImageMultipart(req, 'foto');
+    if (file) {
+      uploadedUrl = await saveMediaImageFile(file.buffer, file.extension, 'menus');
+      body.foto_url = uploadedUrl;
+    }
+    const data = await menuService.create(body, getActor(req));
     sendSuccess(res, data, 'Menu berhasil ditambahkan.', 201);
   } catch (error) {
+    if (uploadedUrl) void deleteSupabaseObjectByUrl(uploadedUrl);
     handleError(res, 'E35 createMenu', error, true);
   }
 };
@@ -123,10 +132,17 @@ export const updateMenu = async (req: V1AuthRequest, res: Response): Promise<voi
           }
         }
      } */
+  let uploadedUrl: string | null = null;
   try {
-    const data = await menuService.update(String(req.params.id), req.body ?? {}, getActor(req));
+    const { body, file } = await parseBodyOrImageMultipart(req, 'foto');
+    if (file) {
+      uploadedUrl = await saveMediaImageFile(file.buffer, file.extension, 'menus');
+      body.foto_url = uploadedUrl;
+    }
+    const data = await menuService.update(String(req.params.id), body, getActor(req));
     sendSuccess(res, data, 'Data menu berhasil diperbarui.');
   } catch (error) {
+    if (uploadedUrl) void deleteSupabaseObjectByUrl(uploadedUrl);
     handleError(res, 'E36 updateMenu', error, true);
   }
 };

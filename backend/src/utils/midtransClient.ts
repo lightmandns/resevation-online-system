@@ -130,6 +130,51 @@ export const midtransClient = {
   },
 
   /**
+   * Memeriksa status transaksi terbaru langsung ke Midtrans Core API GET /v2/{order_id}/status.
+   * Berguna sebagai sinkronisasi otomatis saat webhook tertunda atau saat testing di localhost.
+   */
+  async getTransactionStatus(orderId: string): Promise<{
+    transactionId: string;
+    transactionStatus: string;
+    grossAmount: string;
+  } | null> {
+    const serverKey = (process.env.MIDTRANS_SERVER_KEY || '').trim();
+    if (!serverKey || !orderId) return null;
+
+    const baseUrl = getMidtransBaseUrl();
+    const authHeader = `Basic ${Buffer.from(`${serverKey}:`).toString('base64')}`;
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 8000);
+
+    try {
+      const response = await fetch(`${baseUrl}/v2/${encodeURIComponent(orderId)}/status`, {
+        method: 'GET',
+        headers: {
+          Accept: 'application/json',
+          Authorization: authHeader,
+        },
+        signal: controller.signal,
+      });
+
+      if (!response.ok) return null;
+      const body = (await response.json()) as Record<string, unknown>;
+      const transactionStatus = String(body.transaction_status ?? '').trim().toLowerCase();
+      if (!transactionStatus) return null;
+
+      return {
+        transactionId: String(body.transaction_id ?? ''),
+        transactionStatus,
+        grossAmount: String(body.gross_amount ?? ''),
+      };
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timeout);
+    }
+  },
+
+  /**
    * Verifikasi keaslian HTTP Notification Midtrans:
    * signature_key = SHA-512(order_id + status_code + gross_amount + MIDTRANS_SERVER_KEY)
    */
