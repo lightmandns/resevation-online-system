@@ -4,6 +4,7 @@ import { sendError } from '../utils/apiResponse.js';
 import { getClientIp } from '../utils/errors.js';
 import { recordSecurityAudit } from '../utils/auditHelper.js';
 import { isTokenBlacklisted } from '../utils/tokenBlacklist.js';
+import { getJwtSecret } from './securityMiddleware.js';
 
 export interface V1UserPayload {
   user_id: string;
@@ -39,10 +40,7 @@ export const authenticateJwt = (
   }
 
   try {
-    const decoded = jwt.verify(
-      token,
-      process.env.JWT_SECRET || 'default_secret_key'
-    ) as Record<string, unknown>;
+    const decoded = jwt.verify(token, getJwtSecret()) as Record<string, unknown>;
 
     const userId = String(decoded.user_id ?? decoded.userId ?? '');
     const email = String(decoded.email ?? '');

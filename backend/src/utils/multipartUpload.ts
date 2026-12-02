@@ -3,6 +3,21 @@ import fs from 'fs/promises';
 import path from 'path';
 import crypto from 'crypto';
 import { ServiceError } from './errors.js';
+import {
+  isSupabaseStorageConfigured,
+  uploadImageToSupabase,
+  type MediaFolder,
+} from './supabaseStorage.js';
+
+export type AllowedImageExtension = '.jpg' | '.png' | '.webp';
+
+export interface UploadedImageFile {
+  fieldName: string;
+  originalName: string;
+  mimeType: string;
+  extension: AllowedImageExtension;
+  buffer: Buffer;
+}
 
 export interface ParsedMultipartResult {
   fields: Record<string, string>;
@@ -15,9 +30,17 @@ export interface ParsedMultipartResult {
   };
 }
 
-const MAX_PROOF_BYTES = 10 * 1024 * 1024; // 10 MB (TSD 3.1 & FSD-2.8)
+export interface ParsedMediaMultipartResult {
+  fields: Record<string, string>;
+  file?: UploadedImageFile;
+}
 
-const detectImageExtension = (buf: Buffer): '.jpg' | '.png' | null => {
+const MAX_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MB (TSD 3.1 & FSD-2.8)
+
+const detectImageExtension = (
+  buf: Buffer,
+  allowWebp = false
+): AllowedImageExtension | null => {
   // JPEG magic bytes: FF D8 FF
   if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
     return '.jpg';
@@ -36,121 +59,152 @@ const detectImageExtension = (buf: Buffer): '.jpg' | '.png' | null => {
   ) {
     return '.png';
   }
+  // WEBP magic bytes: RIFF....WEBP
+  if (
+    allowWebp &&
+    buf.length >= 12 &&
+    buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buf.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) {
+    return '.webp';
+  }
   return null;
 };
 
-/**
- * Parser multipart/form-data ringan tanpa dependency eksternal untuk unggah bukti transfer
- * (JPG/JPEG/PNG, maks 10 MB) + validasi magic bytes.
- */
-export const parsePaymentProofMultipart = async (
-  req: Request
-): Promise<ParsedMultipartResult> => {
+const mimeFromExtension = (ext: AllowedImageExtension): string => {
+  if (ext === '.png') return 'image/png';
+  if (ext === '.webp') return 'image/webp';
+  return 'image/jpeg';
+};
+
+const parseMultipartInternal = async (
+  req: Request,
+  options: { allowWebp: boolean; fieldLabel: string }
+): Promise<ParsedMediaMultipartResult> => {
   const contentType = req.headers['content-type'] || '';
   const boundaryMatch = contentType.match(/boundary=(?:"([^"]+)"|([^;]+))/i);
   if (!contentType.toLowerCase().includes('multipart/form-data') || !boundaryMatch) {
     throw new ServiceError(
       422,
       'ERR-FILE-01',
-      'Permintaan harus menggunakan multipart/form-data dengan berkas JPG atau PNG (maksimal 10 MB).',
-      'berkas_bukti'
+      `Permintaan harus menggunakan multipart/form-data dengan berkas gambar (maksimal 10 MB).`,
+      options.fieldLabel
     );
   }
 
   const boundary = boundaryMatch[1] || boundaryMatch[2];
-  const chunks: Buffer[] = [];
-  let totalBytes = 0;
-  const maxBodyBytes = MAX_PROOF_BYTES + 256 * 1024;
+  const maxBodyBytes = MAX_UPLOAD_BYTES + 256 * 1024;
 
-  await new Promise<void>((resolve, reject) => {
+  const rawBuffer = await new Promise<Buffer>((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let totalLength = 0;
+    let rejected = false;
+
     req.on('data', (chunk: Buffer) => {
-      totalBytes += chunk.length;
-      if (totalBytes > maxBodyBytes) {
+      if (rejected) return;
+      totalLength += chunk.length;
+      if (totalLength > maxBodyBytes) {
+        rejected = true;
         reject(
           new ServiceError(
             422,
             'ERR-FILE-01',
-            'Berkas harus berformat JPG atau PNG dengan ukuran maksimal 10 MB.',
-            'berkas_bukti'
+            'Ukuran berkas melebihi batas maksimal 10 MB.',
+            options.fieldLabel
           )
         );
-        req.resume();
         return;
       }
       chunks.push(chunk);
     });
-    req.on('end', () => resolve());
-    req.on('error', (err) => reject(err));
+
+    req.on('end', () => {
+      if (!rejected) resolve(Buffer.concat(chunks));
+    });
+
+    req.on('error', (err) => {
+      if (!rejected) reject(err);
+    });
   });
 
-  const bodyBuffer = Buffer.concat(chunks);
   const boundaryBuf = Buffer.from(`--${boundary}`);
   const headerSep = Buffer.from('\r\n\r\n');
-
   const fields: Record<string, string> = {};
-  let uploadedFile: ParsedMultipartResult['file'];
+  let uploadedFile: UploadedImageFile | undefined;
 
-  let pos = bodyBuffer.indexOf(boundaryBuf);
+  let pos = rawBuffer.indexOf(boundaryBuf);
   while (pos !== -1) {
-    const nextPos = bodyBuffer.indexOf(boundaryBuf, pos + boundaryBuf.length);
+    pos += boundaryBuf.length;
+
+    if (rawBuffer[pos] === 0x2d && rawBuffer[pos + 1] === 0x2d) {
+      break;
+    }
+
+    if (rawBuffer[pos] === 0x0d && rawBuffer[pos + 1] === 0x0a) {
+      pos += 2;
+    }
+
+    const nextPos = rawBuffer.indexOf(boundaryBuf, pos);
     if (nextPos === -1) break;
 
-    // Skip boundary + CRLF
-    let partStart = pos + boundaryBuf.length;
-    if (bodyBuffer[partStart] === 0x0d && bodyBuffer[partStart + 1] === 0x0a) {
-      partStart += 2;
-    }
-    // Trim trailing CRLF sebelum boundary berikutnya
     let partEnd = nextPos;
-    if (partEnd >= 2 && bodyBuffer[partEnd - 2] === 0x0d && bodyBuffer[partEnd - 1] === 0x0a) {
+    if (rawBuffer[partEnd - 2] === 0x0d && rawBuffer[partEnd - 1] === 0x0a) {
       partEnd -= 2;
     }
 
-    const part = bodyBuffer.subarray(partStart, partEnd);
-    const sepIdx = part.indexOf(headerSep);
-    if (sepIdx !== -1) {
-      const headerText = part.subarray(0, sepIdx).toString('utf8');
-      const contentBuf = part.subarray(sepIdx + 4);
+    const part = rawBuffer.subarray(pos, partEnd);
+    const sepIndex = part.indexOf(headerSep);
+    if (sepIndex !== -1) {
+      const headersStr = part.subarray(0, sepIndex).toString('utf8');
+      const contentBuf = part.subarray(sepIndex + 4);
 
-      const nameMatch = headerText.match(/name="([^"]+)"/i);
-      const filenameMatch = headerText.match(/filename="([^"]*)"/i);
-      const mimeMatch = headerText.match(/content-type:\s*([^\r\n]+)/i);
+      const dispMatch = headersStr.match(/name="([^"]+)"/i);
+      const fileMatch = headersStr.match(/filename="([^"]*)"/i);
+      const typeMatch = headersStr.match(/content-type:\s*([^\r\n;]+)/i);
 
-      if (nameMatch) {
-        const fieldName = nameMatch[1];
-        if (filenameMatch) {
-          const originalName = filenameMatch[1];
-          const mimeType = (mimeMatch ? mimeMatch[1].trim() : '').toLowerCase();
+      if (dispMatch) {
+        const fieldName = dispMatch[1];
+        if (fileMatch && fileMatch[1]) {
+          const originalName = fileMatch[1];
+          const declaredMime = (typeMatch?.[1] || '').trim().toLowerCase();
 
-          if (contentBuf.length === 0 || contentBuf.length > MAX_PROOF_BYTES) {
+          if (contentBuf.length === 0) {
             throw new ServiceError(
               422,
               'ERR-FILE-01',
-              'Berkas harus berformat JPG atau PNG dengan ukuran maksimal 10 MB.',
-              'berkas_bukti'
+              'Berkas gambar tidak boleh kosong.',
+              options.fieldLabel
             );
           }
 
-          const ext = detectImageExtension(contentBuf);
-          const allowedMime =
-            !mimeType ||
-            mimeType === 'image/jpeg' ||
-            mimeType === 'image/jpg' ||
-            mimeType === 'image/png';
-
-          if (!ext || !allowedMime) {
+          if (contentBuf.length > MAX_UPLOAD_BYTES) {
             throw new ServiceError(
               422,
               'ERR-FILE-01',
-              'Berkas harus berformat JPG atau PNG dengan ukuran maksimal 10 MB.',
-              'berkas_bukti'
+              'Ukuran berkas melebihi batas maksimal 10 MB.',
+              options.fieldLabel
+            );
+          }
+
+          const ext = detectImageExtension(contentBuf, options.allowWebp);
+          const allowedMimes = options.allowWebp
+            ? ['image/jpeg', 'image/jpg', 'image/png', 'image/webp', '']
+            : ['image/jpeg', 'image/jpg', 'image/png', ''];
+
+          if (!ext || !allowedMimes.includes(declaredMime)) {
+            const fmtText = options.allowWebp ? 'JPG, PNG, atau WEBP' : 'JPG atau PNG';
+            throw new ServiceError(
+              422,
+              'ERR-FILE-01',
+              `Berkas harus berformat ${fmtText} dengan ukuran maksimal 10 MB.`,
+              options.fieldLabel
             );
           }
 
           uploadedFile = {
             fieldName,
             originalName,
-            mimeType: ext === '.png' ? 'image/png' : 'image/jpeg',
+            mimeType: mimeFromExtension(ext),
             extension: ext,
             buffer: Buffer.from(contentBuf),
           };
@@ -167,16 +221,74 @@ export const parsePaymentProofMultipart = async (
 };
 
 /**
- * Menyimpan berkas bukti transfer ke direktori penyimpanan di luar web root dengan nama acak UUID.
+ * Parser multipart/form-data khusus bukti transfer (JPG/JPEG/PNG, maks 10 MB) + validasi magic bytes.
+ */
+export const parsePaymentProofMultipart = async (
+  req: Request
+): Promise<ParsedMultipartResult> => {
+  const result = await parseMultipartInternal(req, {
+    allowWebp: false,
+    fieldLabel: 'berkas_bukti',
+  });
+  return result as ParsedMultipartResult;
+};
+
+/**
+ * Parser fleksibel untuk endpoint master data (Menu, Blok Meja, Promosi):
+ * - Jika Content-Type adalah multipart/form-data, parse field + file gambar (JPG/PNG/WEBP, maks 10 MB)
+ * - Jika application/json, langsung kembalikan req.body tanpa file
+ */
+export const parseBodyOrImageMultipart = async (
+  req: Request,
+  fieldLabel = 'foto'
+): Promise<{ body: Record<string, unknown>; file?: UploadedImageFile }> => {
+  const contentType = (req.headers['content-type'] || '').toLowerCase();
+  if (contentType.includes('multipart/form-data')) {
+    const parsed = await parseMultipartInternal(req, {
+      allowWebp: true,
+      fieldLabel,
+    });
+    return { body: parsed.fields, file: parsed.file };
+  }
+  return { body: (req.body ?? {}) as Record<string, unknown>, file: undefined };
+};
+
+/**
+ * Menyimpan file gambar ke Supabase Storage jika dikonfigurasi,
+ * atau fallback ke disk lokal saat development tanpa konfigurasi Supabase.
+ */
+export const saveMediaImageFile = async (
+  buffer: Buffer,
+  extension: AllowedImageExtension,
+  folder: MediaFolder
+): Promise<string> => {
+  if (isSupabaseStorageConfigured()) {
+    return uploadImageToSupabase({
+      buffer,
+      folder,
+      extension,
+      mimeType: mimeFromExtension(extension),
+    });
+  }
+
+  console.warn(
+    `[Storage] SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY belum diset. Menyimpan berkas ke disk lokal (storage/${folder}/).`
+  );
+  const storageDir = path.resolve(process.cwd(), 'storage', folder);
+  await fs.mkdir(storageDir, { recursive: true });
+  const fileName = `${crypto.randomUUID()}${extension}`;
+  const fullPath = path.join(storageDir, fileName);
+  await fs.writeFile(fullPath, buffer);
+  return `storage/${folder}/${fileName}`;
+};
+
+/**
+ * Menyimpan berkas bukti transfer ke Supabase Storage (folder payment-proofs)
+ * dengan fallback ke disk lokal bila environment Supabase belum diisi.
  */
 export const savePaymentProofFile = async (
   buffer: Buffer,
   extension: '.jpg' | '.png'
 ): Promise<string> => {
-  const storageDir = path.resolve(process.cwd(), 'storage', 'payment-proofs');
-  await fs.mkdir(storageDir, { recursive: true });
-  const fileName = `${crypto.randomUUID()}${extension}`;
-  const fullPath = path.join(storageDir, fileName);
-  await fs.writeFile(fullPath, buffer);
-  return `storage/payment-proofs/${fileName}`;
+  return saveMediaImageFile(buffer, extension, 'payment-proofs');
 };

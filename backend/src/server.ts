@@ -1,9 +1,15 @@
 import express, { Request, Response, NextFunction } from 'express';
+import path from 'path';
 import cors from 'cors';
 import morgan from 'morgan';
 import dotenv from 'dotenv';
 import swaggerUi from 'swagger-ui-express';
 import swaggerDocument from './docs/swagger-output.json' with { type: 'json' };
+import {
+  securityHeadersMiddleware,
+  validateProductionEnv,
+} from './middleware/securityMiddleware.js';
+import { isSupabaseStorageConfigured } from './utils/supabaseStorage.js';
 import authRoutes from './routes/authRoutes.js';
 import userRoutes from './routes/userRoutes.js';
 import restaurantRoutes from './routes/restaurantRoutes.js';
@@ -24,23 +30,38 @@ import { getPool } from './config/db.js';
 import { sendError, wibJsonReplacer } from './utils/apiResponse.js';
 
 dotenv.config();
+validateProductionEnv();
 
 const app = express();
 const PORT = process.env.PORT || 5000;
+const isProduction = process.env.NODE_ENV === 'production';
+
+// Hardening dasar & dukungan reverse proxy (Nginx / Cloudflare) agar IP klien akurat
+app.disable('x-powered-by');
+app.set('trust proxy', 1);
 
 // Format seluruh objek Date pada JSON response ke ISO 8601 WIB (+07:00) sesuai TSD 3.1
 app.set('json replacer', wibJsonReplacer);
 
-const allowedOrigins = [
-  process.env.FRONTEND_URL || 'http://localhost:5173',
-  'http://localhost:3000',
-  'http://127.0.0.1:5173',
-];
+const envOrigins = (process.env.FRONTEND_URL || '')
+  .split(',')
+  .map((o) => o.trim())
+  .filter(Boolean);
 
+const allowedOrigins = Array.from(
+  new Set([
+    ...envOrigins,
+    ...(isProduction
+      ? []
+      : ['http://localhost:5173', 'http://localhost:3000', 'http://127.0.0.1:5173']),
+  ])
+);
+
+app.use(securityHeadersMiddleware);
 app.use(cors({
   origin: (origin, callback) => {
     if (!origin) return callback(null, true);
-    if (allowedOrigins.indexOf(origin) !== -1 || process.env.NODE_ENV === 'development') {
+    if (allowedOrigins.includes(origin) || !isProduction) {
       return callback(null, true);
     }
     return callback(new Error('CORS policy: Origin ini tidak diizinkan.'));
@@ -48,12 +69,20 @@ app.use(cors({
   credentials: true,
 }));
 
-app.use(morgan('dev'));
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
+app.use(morgan(isProduction ? 'combined' : 'dev'));
+app.use(express.json({ limit: '1mb' }));
+app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 
-// Dokumentasi Interaktif & GUI Pengujian API (Swagger UI mirip Tugas3PrakRsi)
-app.use('/docs', swaggerUi.serve, swaggerUi.setup(swaggerDocument));
+// Fallback serving file lokal hanya saat Supabase Storage belum dikonfigurasi (development)
+if (!isSupabaseStorageConfigured()) {
+  app.use('/storage', express.static(path.resolve(process.cwd(), 'storage')));
+}
+
+// Dokumentasi Interaktif Swagger UI (dinonaktifkan otomatis di production kecuali ENABLE_SWAGGER=true)
+const swaggerEnabled = !isProduction || process.env.ENABLE_SWAGGER === 'true';
+if (swaggerEnabled) {
+  app.use('/docs', swaggerUi.serve, swaggerUi.setup(swaggerDocument));
+}
 
 // Health Check & Database Status
 app.get('/api/health', async (req: Request, res: Response) => {
@@ -123,7 +152,9 @@ app.use((err: any, req: Request, res: Response, next: NextFunction) => {
 app.listen(PORT, async () => {
   console.log(`=======================================================`);
   console.log(`Backend Express (TypeScript) di: http://localhost:${PORT}`);
-  console.log(`GUI Pengujian Swagger UI: http://localhost:${PORT}/docs`);
+  if (swaggerEnabled) {
+    console.log(`GUI Pengujian Swagger UI: http://localhost:${PORT}/docs`);
+  }
   console.log(`Health Check: http://localhost:${PORT}/api/health`);
   console.log(`=======================================================`);
 

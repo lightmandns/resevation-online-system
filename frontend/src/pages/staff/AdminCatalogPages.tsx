@@ -1,14 +1,17 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Edit3,
   Grid2x2,
+  ImagePlus,
   Lock,
   Plus,
   RefreshCw,
   Search,
   Tag,
   Trash2,
+  Upload,
   UtensilsCrossed,
+  X,
 } from 'lucide-react';
 import { api } from '../../lib/api';
 import { useToast } from '../../context/ToastContext';
@@ -26,6 +29,123 @@ import { SkeletonTable } from '../../components/ui/Skeleton';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { Pagination } from '../../components/ui/Pagination';
 import { Modal } from '../../components/ui/Modal';
+
+const MAX_IMAGE_BYTES = 10 * 1024 * 1024; // 10 MB
+
+interface ImageUploadFieldProps {
+  label: string;
+  file: File | null;
+  existingUrl: string;
+  onSelectFile: (file: File | null) => void;
+  onClearExisting: () => void;
+  onError: (msg: string) => void;
+}
+
+const ImageUploadField: React.FC<ImageUploadFieldProps> = ({
+  label,
+  file,
+  existingUrl,
+  onSelectFile,
+  onClearExisting,
+  onError,
+}) => {
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string>('');
+
+  useEffect(() => {
+    if (!file) {
+      setPreviewUrl('');
+      return;
+    }
+    const objectUrl = URL.createObjectURL(file);
+    setPreviewUrl(objectUrl);
+    return () => URL.revokeObjectURL(objectUrl);
+  }, [file]);
+
+  const activePreview = previewUrl || existingUrl;
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const selected = e.target.files?.[0];
+    if (!selected) return;
+    if (!['image/jpeg', 'image/jpg', 'image/png', 'image/webp'].includes(selected.type)) {
+      onError('Format gambar harus JPG, PNG, atau WEBP.');
+      e.target.value = '';
+      return;
+    }
+    if (selected.size > MAX_IMAGE_BYTES) {
+      onError('Ukuran gambar maksimal 10 MB.');
+      e.target.value = '';
+      return;
+    }
+    onSelectFile(selected);
+  };
+
+  const handleRemove = () => {
+    onSelectFile(null);
+    onClearExisting();
+    if (inputRef.current) inputRef.current.value = '';
+  };
+
+  return (
+    <div>
+      <label className="label-field">{label}</label>
+      <input
+        ref={inputRef}
+        type="file"
+        accept="image/jpeg,image/png,image/webp"
+        onChange={handleFileChange}
+        className="hidden"
+      />
+
+      {activePreview ? (
+        <div className="flex items-center gap-3 rounded-2xl border border-cream-300 bg-cream-50/60 p-3">
+          <img
+            src={activePreview}
+            alt="Preview"
+            className="h-16 w-16 shrink-0 rounded-xl border border-cream-200 object-cover"
+          />
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-xs font-bold text-sage-900">
+              {file ? file.name : 'Foto tersimpan di cloud'}
+            </p>
+            <p className="text-[11px] text-sage-500">
+              {file
+                ? `${(file.size / 1024 / 1024).toFixed(2)} MB · Siap diunggah`
+                : 'Klik Ganti untuk mengunggah foto baru'}
+            </p>
+          </div>
+          <div className="flex shrink-0 gap-1.5">
+            <button
+              type="button"
+              onClick={() => inputRef.current?.click()}
+              className="btn-outline px-3 py-1.5 text-[11px]"
+            >
+              <Upload className="h-3.5 w-3.5" />
+              Ganti
+            </button>
+            <button
+              type="button"
+              onClick={handleRemove}
+              className="rounded-full border border-red-200 bg-red-50 p-1.5 text-red-600 hover:bg-red-100"
+              title="Hapus foto"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={() => inputRef.current?.click()}
+          className="flex w-full items-center justify-center gap-2.5 rounded-2xl border-2 border-dashed border-cream-300 bg-cream-50/50 px-4 py-5 text-xs font-semibold text-sage-700 transition hover:border-sage-400 hover:bg-sage-50/40"
+        >
+          <ImagePlus className="h-5 w-5 text-sage-500" />
+          <span>Pilih File Gambar (JPG, PNG, WEBP · Maks. 10 MB)</span>
+        </button>
+      )}
+    </div>
+  );
+};
 
 /* ================= ADMIN MENUS CRUD ================= */
 export const AdminMenusPage: React.FC = () => {
@@ -48,6 +168,7 @@ export const AdminMenusPage: React.FC = () => {
   const [tersedia, setTersedia] = useState(true);
   const [deskripsi, setDeskripsi] = useState('');
   const [fotoUrl, setFotoUrl] = useState('');
+  const [fotoFile, setFotoFile] = useState<File | null>(null);
 
   const loadMenus = useCallback(async () => {
     setLoading(true);
@@ -83,6 +204,7 @@ export const AdminMenusPage: React.FC = () => {
     setTersedia(true);
     setDeskripsi('');
     setFotoUrl('');
+    setFotoFile(null);
     setModalOpen(true);
   };
 
@@ -95,6 +217,7 @@ export const AdminMenusPage: React.FC = () => {
     setTersedia(m.tersedia);
     setDeskripsi(m.deskripsi ?? '');
     setFotoUrl(m.foto_url ?? '');
+    setFotoFile(null);
     setModalOpen(true);
   };
 
@@ -102,20 +225,24 @@ export const AdminMenusPage: React.FC = () => {
     e.preventDefault();
     setSaving(true);
     try {
-      const body = {
-        nama: nama.trim(),
-        kategori: kat,
-        harga: Number(harga),
-        minimal_porsi: Number(minPorsi) || 1,
-        tersedia,
-        deskripsi: deskripsi.trim() || null,
-        foto_url: fotoUrl.trim() || null,
-      };
+      const formData = new FormData();
+      formData.append('nama', nama.trim());
+      formData.append('kategori', kat);
+      formData.append('harga', String(Number(harga)));
+      formData.append('minimal_porsi', String(Number(minPorsi) || 1));
+      formData.append('tersedia', String(tersedia));
+      formData.append('deskripsi', deskripsi.trim());
+      if (fotoFile) {
+        formData.append('foto', fotoFile);
+      } else {
+        formData.append('foto_url', fotoUrl.trim());
+      }
+
       if (editing) {
-        await api.patch(`/admin/menus/${editing.id}`, body);
+        await api.patch(`/admin/menus/${editing.id}`, formData);
         toast.success('Menu berhasil diperbarui.');
       } else {
-        await api.post('/admin/menus', body);
+        await api.post('/admin/menus', formData);
         toast.success('Menu baru berhasil ditambahkan.');
       }
       setModalOpen(false);
@@ -330,16 +457,14 @@ export const AdminMenusPage: React.FC = () => {
             </div>
           </div>
 
-          <div>
-            <label className="label-field">URL Foto Menu (Opsional)</label>
-            <input
-              type="url"
-              value={fotoUrl}
-              onChange={(e) => setFotoUrl(e.target.value)}
-              placeholder="https://..."
-              className="input-field"
-            />
-          </div>
+          <ImageUploadField
+            label="Foto Menu (Opsional)"
+            file={fotoFile}
+            existingUrl={fotoUrl}
+            onSelectFile={setFotoFile}
+            onClearExisting={() => setFotoUrl('')}
+            onError={(msg) => toast.error(msg)}
+          />
 
           <div>
             <label className="label-field">Deskripsi Hidangan</label>
@@ -386,6 +511,7 @@ export const AdminPromotionsPage: React.FC = () => {
   const [tanggalMulai, setTanggalMulai] = useState(() => getTodayLocalDate());
   const [tanggalSelesai, setTanggalSelesai] = useState('');
   const [gambarUrl, setGambarUrl] = useState('');
+  const [gambarFile, setGambarFile] = useState<File | null>(null);
   const [aktif, setAktif] = useState(true);
 
   const loadPromos = useCallback(async () => {
@@ -412,6 +538,7 @@ export const AdminPromotionsPage: React.FC = () => {
     setTanggalMulai(getTodayLocalDate());
     setTanggalSelesai('');
     setGambarUrl('');
+    setGambarFile(null);
     setAktif(true);
     setModalOpen(true);
   };
@@ -423,6 +550,7 @@ export const AdminPromotionsPage: React.FC = () => {
     setTanggalMulai(p.tanggal_mulai ? p.tanggal_mulai.slice(0, 10) : getTodayLocalDate());
     setTanggalSelesai(p.tanggal_selesai ? p.tanggal_selesai.slice(0, 10) : '');
     setGambarUrl(p.gambar_url ?? '');
+    setGambarFile(null);
     setAktif(p.aktif !== false);
     setModalOpen(true);
   };
@@ -431,19 +559,26 @@ export const AdminPromotionsPage: React.FC = () => {
     e.preventDefault();
     setSaving(true);
     try {
-      const body = {
-        judul: judul.trim(),
-        deskripsi: deskripsi.trim(),
-        tanggal_mulai: `${tanggalMulai}T00:00:00+07:00`,
-        tanggal_selesai: tanggalSelesai ? `${tanggalSelesai}T23:59:59+07:00` : null,
-        gambar_url: gambarUrl.trim() || null,
-        aktif,
-      };
+      const formData = new FormData();
+      formData.append('judul', judul.trim());
+      formData.append('deskripsi', deskripsi.trim());
+      formData.append('tanggal_mulai', `${tanggalMulai}T00:00:00+07:00`);
+      formData.append(
+        'tanggal_selesai',
+        tanggalSelesai ? `${tanggalSelesai}T23:59:59+07:00` : ''
+      );
+      formData.append('aktif', String(aktif));
+      if (gambarFile) {
+        formData.append('foto', gambarFile);
+      } else {
+        formData.append('gambar_url', gambarUrl.trim());
+      }
+
       if (editing) {
-        await api.patch(`/admin/promotions/${editing.id}`, body);
+        await api.patch(`/admin/promotions/${editing.id}`, formData);
         toast.success('Promosi diperbarui.');
       } else {
-        await api.post('/admin/promotions', body);
+        await api.post('/admin/promotions', formData);
         toast.success('Promosi baru ditambahkan.');
       }
       setModalOpen(false);
@@ -582,15 +717,14 @@ export const AdminPromotionsPage: React.FC = () => {
               />
             </div>
           </div>
-          <div>
-            <label className="label-field">URL Gambar Banner (Opsional)</label>
-            <input
-              type="url"
-              value={gambarUrl}
-              onChange={(e) => setGambarUrl(e.target.value)}
-              className="input-field"
-            />
-          </div>
+          <ImageUploadField
+            label="Gambar Banner Promosi (Opsional)"
+            file={gambarFile}
+            existingUrl={gambarUrl}
+            onSelectFile={setGambarFile}
+            onClearExisting={() => setGambarUrl('')}
+            onError={(msg) => toast.error(msg)}
+          />
           <label className="flex cursor-pointer items-center gap-2 text-xs font-bold text-sage-800">
             <input
               type="checkbox"
@@ -635,6 +769,7 @@ export const AdminBlocksPage: React.FC = () => {
   const [nominalDp, setNominalDp] = useState('100000');
   const [fasilitas, setFasilitas] = useState('');
   const [fotoUrl, setFotoUrl] = useState('');
+  const [fotoFile, setFotoFile] = useState<File | null>(null);
   const [statusBlok, setStatusBlok] = useState<'Tersedia' | 'Terisi' | 'Waiting'>('Tersedia');
 
   const loadBlocks = useCallback(async () => {
@@ -661,6 +796,7 @@ export const AdminBlocksPage: React.FC = () => {
     setNominalDp('100000');
     setFasilitas('');
     setFotoUrl('');
+    setFotoFile(null);
     setStatusBlok('Tersedia');
     setModalOpen(true);
   };
@@ -672,6 +808,7 @@ export const AdminBlocksPage: React.FC = () => {
     setNominalDp(String(b.nominal_dp));
     setFasilitas(b.fasilitas ?? '');
     setFotoUrl(b.foto_url ?? '');
+    setFotoFile(null);
     const st = b.status_ketersediaan || b.status;
     setStatusBlok(st === 'Terisi' || st === 'Waiting' ? st : 'Tersedia');
     setModalOpen(true);
@@ -681,19 +818,25 @@ export const AdminBlocksPage: React.FC = () => {
     e.preventDefault();
     setSaving(true);
     try {
-      const body = {
-        kode_blok: kodeBlok.trim(),
-        kapasitas: Number(kapasitas),
-        nominal_dp: Number(nominalDp),
-        fasilitas: fasilitas.trim() || null,
-        foto_url: fotoUrl.trim() || null,
-        ...(editing ? { status_ketersediaan: statusBlok } : {}),
-      };
+      const formData = new FormData();
+      formData.append('kode_blok', kodeBlok.trim());
+      formData.append('kapasitas', String(Number(kapasitas)));
+      formData.append('nominal_dp', String(Number(nominalDp)));
+      formData.append('fasilitas', fasilitas.trim());
       if (editing) {
-        await api.patch(`/admin/blocks/${editing.blok_id}`, body);
+        formData.append('status_ketersediaan', statusBlok);
+      }
+      if (fotoFile) {
+        formData.append('foto', fotoFile);
+      } else {
+        formData.append('foto_url', fotoUrl.trim());
+      }
+
+      if (editing) {
+        await api.patch(`/admin/blocks/${editing.blok_id}`, formData);
         toast.success('Blok meja diperbarui.');
       } else {
-        await api.post('/admin/blocks', body);
+        await api.post('/admin/blocks', formData);
         toast.success('Blok meja baru ditambahkan.');
       }
       setModalOpen(false);
@@ -861,16 +1004,14 @@ export const AdminBlocksPage: React.FC = () => {
             </div>
           )}
 
-          <div>
-            <label className="label-field">URL Foto Area (Opsional)</label>
-            <input
-              type="url"
-              value={fotoUrl}
-              onChange={(e) => setFotoUrl(e.target.value)}
-              placeholder="https://..."
-              className="input-field"
-            />
-          </div>
+          <ImageUploadField
+            label="Foto Area Blok Meja (Opsional)"
+            file={fotoFile}
+            existingUrl={fotoUrl}
+            onSelectFile={setFotoFile}
+            onClearExisting={() => setFotoUrl('')}
+            onError={(msg) => toast.error(msg)}
+          />
           <div>
             <label className="label-field">Fasilitas / Deskripsi</label>
             <textarea

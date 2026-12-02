@@ -2,6 +2,7 @@ import { menuRepository, MenuRow } from '../repositories/menuRepository.js';
 import { AuditActor } from '../utils/auditHelper.js';
 import { parsePagination, PaginationMeta } from '../utils/apiResponse.js';
 import { isValidUuid, ServiceError } from '../utils/errors.js';
+import { deleteSupabaseObjectByUrl } from '../utils/supabaseStorage.js';
 
 const formatPublicMenu = (row: MenuRow) => ({
   id: row.menu_id,
@@ -356,6 +357,10 @@ export const menuService = {
       actor
     );
 
+    if (existing.link_foto_menu && existing.link_foto_menu !== fotoUrl) {
+      await deleteSupabaseObjectByUrl(existing.link_foto_menu);
+    }
+
     return formatAdminMenu(updated);
   },
 
@@ -382,5 +387,8 @@ export const menuService = {
     }
 
     await menuRepository.softDelete(menuId, existing, actor);
+    if (existing.link_foto_menu) {
+      await deleteSupabaseObjectByUrl(existing.link_foto_menu);
+    }
   },
 };

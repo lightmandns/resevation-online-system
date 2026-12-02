@@ -2,6 +2,7 @@ import { blokMejaRepository, BlokMejaRow } from '../repositories/blokMejaReposit
 import { AuditActor } from '../utils/auditHelper.js';
 import { parsePagination, PaginationMeta } from '../utils/apiResponse.js';
 import { isValidUuid, ServiceError } from '../utils/errors.js';
+import { deleteSupabaseObjectByUrl } from '../utils/supabaseStorage.js';
 
 const formatBlok = (row: BlokMejaRow) => ({
   blok_id: row.blok_id,
@@ -315,6 +316,10 @@ export const blokMejaService = {
       actor
     );
 
+    if (existing.link_foto && existing.link_foto !== linkFoto) {
+      await deleteSupabaseObjectByUrl(existing.link_foto);
+    }
+
     return formatBlok(updated);
   },
 
@@ -337,5 +342,8 @@ export const blokMejaService = {
     }
 
     await blokMejaRepository.softDelete(blokId, existing, actor);
+    if (existing.link_foto) {
+      await deleteSupabaseObjectByUrl(existing.link_foto);
+    }
   },
 };

@@ -515,7 +515,7 @@ export const HomePage: React.FC = () => {
                 <div>
                   <span className="section-kicker">
                     <Tag className="h-3.5 w-3.5" />
-                    Penawaran Aktif
+                    Penawaran Spesial
                   </span>
                   <h2 className="mt-1 font-serif text-2xl text-sage-900 sm:text-3xl">
                     Promo Spesial Mazaya
