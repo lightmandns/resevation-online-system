@@ -99,6 +99,37 @@
   animation: goldSheen 4.8s ease-in-out infinite;
 }
 
+/* Custom gold scrollbar for StaffLayout sidebar */
+.staff-sidebar-scroll::-webkit-scrollbar {
+  width: 6px;
+}
+
+.staff-sidebar-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.staff-sidebar-scroll::-webkit-scrollbar-thumb {
+  background: linear-gradient(180deg, rgba(223, 192, 107, 0.55), rgba(200, 162, 75, 0.8));
+  border-radius: 9999px;
+}
+
+.staff-sidebar-scroll::-webkit-scrollbar-thumb:hover {
+  background: linear-gradient(180deg, #DFC06B, #D4AF37);
+}
+
+.staff-sidebar-scroll::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  .staff-sidebar-scroll {
+    scrollbar-width: thin;
+    scrollbar-color: #C8A24B transparent;
+  }
+}
+
 /* Clean print formatting for reservation receipt */
 @media print {
   body {

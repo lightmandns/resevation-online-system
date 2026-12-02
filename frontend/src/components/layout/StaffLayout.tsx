@@ -223,7 +223,7 @@ export const StaffLayout: React.FC = () => {
         )}
       </div>
 
-      <div className="flex-1 space-y-5 overflow-y-auto px-3 py-4">
+      <div className="staff-sidebar-scroll flex-1 space-y-5 overflow-y-auto px-3 py-4">
         {visibleGroups.map((group) => (
           <div key={group.title}>
             {!isCompact && (

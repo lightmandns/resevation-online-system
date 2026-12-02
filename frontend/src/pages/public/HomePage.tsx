@@ -345,7 +345,7 @@ export const HomePage: React.FC = () => {
             <div className="md:col-span-5">
               <p className="text-sm leading-relaxed text-sage-600">
                 Mazaya menyatukan cita rasa hidangan segar, area kolam renang keluarga, serta ruang
-                privat dan ballroom untuk setiap momen kebersamaan Anda.
+                sejuk untuk setiap momen kebersamaan Anda.
               </p>
               <button
                 type="button"
