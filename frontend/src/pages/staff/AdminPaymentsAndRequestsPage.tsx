@@ -3,6 +3,8 @@ import {
   CheckCircle2,
   ClipboardList,
   CreditCard,
+  ExternalLink,
+  Image as ImageIcon,
   RefreshCw,
   XCircle,
 } from 'lucide-react';
@@ -21,6 +23,54 @@ import { EmptyState } from '../../components/ui/EmptyState';
 import { Pagination } from '../../components/ui/Pagination';
 import { Modal } from '../../components/ui/Modal';
 
+const resolveProofUrl = (url?: string | null): string => {
+  if (!url) return '';
+  if (/^(https?:|data:|\/)/i.test(url)) return url;
+  return `/${url}`;
+};
+
+interface ProofImagePreviewProps {
+  url: string;
+  customerName: string;
+  loadError: boolean;
+  onLoadError: () => void;
+  imageClassName?: string;
+}
+
+const ProofImagePreview: React.FC<ProofImagePreviewProps> = ({
+  url,
+  customerName,
+  loadError,
+  onLoadError,
+  imageClassName = 'max-h-72 w-full object-contain',
+}) => {
+  const resolvedUrl = resolveProofUrl(url);
+  if (loadError) {
+    return (
+      <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-[11px] text-amber-800">
+        Gambar bukti transfer gagal dimuat langsung. Silakan klik{' '}
+        <strong>Buka Ukuran Penuh</strong> di atas untuk melihat berkas.
+      </div>
+    );
+  }
+  return (
+    <a
+      href={resolvedUrl}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="block overflow-hidden rounded-xl border border-cream-200 bg-cream-50"
+      title="Klik untuk membuka gambar ukuran penuh"
+    >
+      <img
+        src={resolvedUrl}
+        alt={`Bukti transfer ${customerName}`}
+        onError={onLoadError}
+        className={imageClassName}
+      />
+    </a>
+  );
+};
+
 export const AdminPaymentsPage: React.FC = () => {
   const toast = useToast();
   const [items, setItems] = useState<AdminPaymentItem[]>([]);
@@ -30,6 +80,8 @@ export const AdminPaymentsPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
 
   const [verifyTarget, setVerifyTarget] = useState<AdminPaymentItem | null>(null);
+  const [previewTarget, setPreviewTarget] = useState<AdminPaymentItem | null>(null);
+  const [proofLoadError, setProofLoadError] = useState(false);
   const [keputusan, setKeputusan] = useState<'setuju' | 'tolak'>('setuju');
   const [catatan, setCatatan] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -170,9 +222,17 @@ export const AdminPaymentsPage: React.FC = () => {
                     <td className="px-4 py-3.5">
                       <StatusBadge status={p.status_pembayaran} />
                       {p.bukti_url && (
-                        <p className="mt-1 font-mono text-[10px] text-sage-500">
-                          File: {p.bukti_url.split('/').pop()}
-                        </p>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setProofLoadError(false);
+                            setPreviewTarget(p);
+                          }}
+                          className="mt-1.5 inline-flex items-center gap-1 text-[11px] font-semibold text-gold-700 underline decoration-gold-400/70 underline-offset-2 hover:text-gold-600"
+                        >
+                          <ImageIcon className="h-3 w-3" />
+                          Lihat Bukti Gambar
+                        </button>
                       )}
                     </td>
                     <td className="px-4 py-3.5 text-right">
@@ -180,6 +240,7 @@ export const AdminPaymentsPage: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => {
+                            setProofLoadError(false);
                             setVerifyTarget(p);
                             setKeputusan('setuju');
                             setCatatan('');
@@ -211,21 +272,40 @@ export const AdminPaymentsPage: React.FC = () => {
             ? `${verifyTarget.nama_pelanggan} · ${verifyTarget.jenis_pembayaran} (${formatCurrency(verifyTarget.nominal)})`
             : undefined
         }
-        size="sm"
+        size="md"
       >
         {verifyTarget && (
           <form onSubmit={handleVerify} className="space-y-4">
             <div className="rounded-2xl border border-cream-200 bg-white p-3.5 text-xs text-sage-700">
-              <p>
-                <strong>Reservasi:</strong> #{shortCode(verifyTarget.reservasi_id)}
-              </p>
-              <p className="mt-1">
-                <strong>Nominal Tagihan:</strong> {formatCurrency(verifyTarget.nominal)}
-              </p>
-              {verifyTarget.bukti_url && (
-                <p className="mt-1 break-all">
-                  <strong>Berkas Tersimpan:</strong> {verifyTarget.bukti_url}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p>
+                  <strong>Reservasi:</strong> #{shortCode(verifyTarget.reservasi_id)}
                 </p>
+                <p>
+                  <strong>Nominal Tagihan:</strong> {formatCurrency(verifyTarget.nominal)}
+                </p>
+              </div>
+              {verifyTarget.bukti_url && (
+                <div className="mt-3 space-y-2 border-t border-cream-200 pt-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-sage-800">Bukti Transfer</span>
+                    <a
+                      href={resolveProofUrl(verifyTarget.bukti_url)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 font-semibold text-gold-700 hover:text-gold-600 hover:underline"
+                    >
+                      Buka Ukuran Penuh
+                      <ExternalLink className="h-3.5 w-3.5" />
+                    </a>
+                  </div>
+                  <ProofImagePreview
+                    url={verifyTarget.bukti_url}
+                    customerName={verifyTarget.nama_pelanggan}
+                    loadError={proofLoadError}
+                    onLoadError={() => setProofLoadError(true)}
+                  />
+                </div>
               )}
             </div>
 
@@ -294,6 +374,44 @@ export const AdminPaymentsPage: React.FC = () => {
               </button>
             </div>
           </form>
+        )}
+      </Modal>
+
+      <Modal
+        open={Boolean(previewTarget)}
+        onClose={() => setPreviewTarget(null)}
+        title="Bukti Transfer Pembayaran"
+        subtitle={
+          previewTarget
+            ? `${previewTarget.nama_pelanggan} · ${previewTarget.jenis_pembayaran} (${formatCurrency(previewTarget.nominal)})`
+            : undefined
+        }
+        size="md"
+      >
+        {previewTarget?.bukti_url && (
+          <div className="space-y-3 text-xs">
+            <div className="flex items-center justify-between gap-2 text-sage-700">
+              <span>
+                <strong>Reservasi:</strong> #{shortCode(previewTarget.reservasi_id)}
+              </span>
+              <a
+                href={resolveProofUrl(previewTarget.bukti_url)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 font-semibold text-gold-700 hover:text-gold-600 hover:underline"
+              >
+                Buka Ukuran Penuh
+                <ExternalLink className="h-3.5 w-3.5" />
+              </a>
+            </div>
+            <ProofImagePreview
+              url={previewTarget.bukti_url}
+              customerName={previewTarget.nama_pelanggan}
+              loadError={proofLoadError}
+              onLoadError={() => setProofLoadError(true)}
+              imageClassName="max-h-[65vh] w-full object-contain"
+            />
+          </div>
         )}
       </Modal>
     </PageTransition>
