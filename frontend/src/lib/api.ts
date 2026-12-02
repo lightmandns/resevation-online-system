@@ -2,6 +2,15 @@ import type { ApiEnvelope, PaginationMeta } from '../types/api';
 
 const TOKEN_KEY = 'mazaya_token';
 
+/**
+ * Base URL backend API (opsional).
+ * - Kosong (default): memakai path relatif /api/v1 (cocok untuk localhost Vite proxy atau 1 domain via Nginx).
+ * - Diisi di Environment Variables Vercel (mis. https://api.domainanda.com): memanggil langsung ke VPS backend.
+ */
+export const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '')
+  .trim()
+  .replace(/\/+$/, '');
+
 export class ApiError extends Error {
   status: number;
   code?: string;
@@ -54,7 +63,10 @@ export async function apiRequest<T>(
 ): Promise<ApiResult<T>> {
   const { method = 'GET', body, query, signal, skipAuthErrorEvent = false } = options;
 
-  let url = path.startsWith('/api') ? path : `/api/v1${path.startsWith('/') ? path : `/${path}`}`;
+  const apiPath = path.startsWith('/api')
+    ? path
+    : `/api/v1${path.startsWith('/') ? path : `/${path}`}`;
+  let url = API_BASE_URL ? `${API_BASE_URL}${apiPath}` : apiPath;
 
   if (query) {
     const params = new URLSearchParams();
@@ -94,7 +106,7 @@ export async function apiRequest<T>(
     });
   } catch {
     throw new ApiError(
-      'Tidak dapat terhubung ke server backend. Pastikan server berjalan di http://localhost:5000.',
+      'Tidak dapat terhubung ke server backend. Periksa koneksi internet atau ketersediaan server.',
       0
     );
   }

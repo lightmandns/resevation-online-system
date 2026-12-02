@@ -142,6 +142,13 @@ app.use((err: any, req: Request, res: Response, next: NextFunction) => {
     return;
   }
 
+  if (err instanceof Error && err.message.startsWith('CORS policy:')) {
+    sendError(res, 403, 'Akses ditolak oleh kebijakan CORS server.', [
+      { code: 'ERR-AUTH-03' },
+    ]);
+    return;
+  }
+
   console.error('[Internal Server Error]', err);
   sendError(res, 500, 'Layanan sedang mengalami gangguan. Silakan coba kembali.', [
     { code: 'ERR-SYS-01' },
