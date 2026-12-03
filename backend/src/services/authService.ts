@@ -6,6 +6,11 @@ import { recordSecurityAudit } from '../utils/auditHelper.js';
 import { blacklistToken } from '../utils/tokenBlacklist.js';
 import { isValidUuid, ServiceError } from '../utils/errors.js';
 import { getJwtSecret } from '../middleware/securityMiddleware.js';
+import {
+  sendPasswordResetOtpEmail,
+  sendRegistrationOtpEmail,
+  validateEmailDomain,
+} from '../utils/emailHelper.js';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const NAME_REGEX = /^[A-Za-zÀ-ÖØ-öø-ÿ\s]+$/;
@@ -107,6 +112,8 @@ export const authService = {
       );
     }
 
+    await validateEmailDomain(email);
+
     const phoneNumber = normalizeWhatsApp(body.no_whatsapp ?? body.phoneNumber);
 
     const password = String(body.password ?? '');
@@ -144,6 +151,25 @@ export const authService = {
       email,
       phone_number: phoneNumber,
       password_hash: passwordHash,
+      is_active: false,
+    });
+
+    const otpCode = String(crypto.randomInt(100000, 1000000));
+    const tokenHash = crypto
+      .createHash('sha256')
+      .update(`verify:${created.email.toLowerCase()}:${otpCode}`)
+      .digest('hex');
+    const expiresMinutes = 10;
+    const expiresAt = new Date(Date.now() + expiresMinutes * 60 * 1000);
+
+    await authRepository.invalidateUnusedResetTokens(created.user_id);
+    await authRepository.createPasswordResetToken(created.user_id, tokenHash, expiresAt);
+
+    await sendRegistrationOtpEmail({
+      toEmail: created.email,
+      toName: created.full_name,
+      otpCode,
+      expiresMinutes,
     });
 
     return {
@@ -151,7 +177,86 @@ export const authService = {
       nama: created.full_name,
       email: created.email,
       role: created.role_name,
+      requires_verification: true,
+      otp_expires_in_minutes: expiresMinutes,
     };
+  },
+
+  /**
+   * Verifikasi OTP 6 digit registrasi email (aktifkan akun Customer)
+   */
+  async verifyEmail(body: Record<string, unknown>) {
+    const email = String(body.email ?? '').trim().toLowerCase();
+    const otp = String(body.otp ?? '').trim();
+
+    if (!email || !EMAIL_REGEX.test(email)) {
+      throw new ServiceError(422, 'ERR-VAL-01', 'Masukkan alamat email yang valid.', 'email');
+    }
+    if (!/^\d{6}$/.test(otp)) {
+      throw new ServiceError(422, 'ERR-VAL-02', 'Kode OTP harus berupa 6 digit angka.', 'otp');
+    }
+
+    const tokenHash = crypto
+      .createHash('sha256')
+      .update(`verify:${email}:${otp}`)
+      .digest('hex');
+    const tokenRecord = await authRepository.findValidResetToken(tokenHash);
+    if (!tokenRecord) {
+      throw new ServiceError(
+        422,
+        'ERR-VAL-02',
+        'Kode OTP verifikasi tidak valid atau sudah kedaluwarsa.',
+        'otp'
+      );
+    }
+
+    await authRepository.consumeVerificationTokenAndActivateUser(
+      tokenRecord.token_id,
+      tokenRecord.user_id
+    );
+
+    const activated = await authRepository.findUserById(tokenRecord.user_id);
+    if (!activated) {
+      throw new ServiceError(404, 'ERR-DATA-01', 'Data akun tidak ditemukan.');
+    }
+
+    return {
+      verified: true,
+      user: formatUser(activated),
+    };
+  },
+
+  /**
+   * Kirim ulang kode OTP verifikasi email untuk akun yang belum diverifikasi
+   */
+  async resendVerificationOtp(body: Record<string, unknown>) {
+    const email = String(body.email ?? '').trim().toLowerCase();
+    if (!email || !EMAIL_REGEX.test(email)) {
+      throw new ServiceError(422, 'ERR-VAL-01', 'Masukkan alamat email yang valid.', 'email');
+    }
+
+    await validateEmailDomain(email);
+
+    const user = await authRepository.findUserByEmail(email);
+    if (user && !user.is_active && !user.last_login_at) {
+      const otpCode = String(crypto.randomInt(100000, 1000000));
+      const tokenHash = crypto
+        .createHash('sha256')
+        .update(`verify:${user.email.toLowerCase()}:${otpCode}`)
+        .digest('hex');
+      const expiresMinutes = 10;
+      const expiresAt = new Date(Date.now() + expiresMinutes * 60 * 1000);
+
+      await authRepository.invalidateUnusedResetTokens(user.user_id);
+      await authRepository.createPasswordResetToken(user.user_id, tokenHash, expiresAt);
+
+      await sendRegistrationOtpEmail({
+        toEmail: user.email,
+        toName: user.full_name,
+        otpCode,
+        expiresMinutes,
+      });
+    }
   },
 
   /**
@@ -208,6 +313,14 @@ export const authService = {
     }
 
     if (!user.is_active) {
+      if (!user.last_login_at) {
+        throw new ServiceError(
+          403,
+          'ERR-AUTH-04',
+          'Akun belum diverifikasi. Silakan masukkan kode OTP yang dikirim ke email Anda.'
+        );
+      }
+
       void recordSecurityAudit({
         actor: { userId: user.user_id, userEmail: user.email, ipAddress },
         actionType: 'LOGIN_FAILED',
@@ -293,6 +406,7 @@ export const authService = {
 
   /**
    * E04 — POST /api/v1/auth/password/forgot
+   * Mengirim kode OTP 6 digit ke email pengguna via Brevo REST API (berlaku 10 menit).
    */
   async forgotPassword(body: Record<string, unknown>) {
     const email = String(body.email ?? '').trim().toLowerCase();
@@ -305,33 +419,62 @@ export const authService = {
       );
     }
 
+    await validateEmailDomain(email);
+
     const user = await authRepository.findUserByEmail(email);
     if (user && user.is_active) {
-      const rawToken = crypto.randomBytes(32).toString('hex');
-      const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
-      const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
+      const otpCode = String(crypto.randomInt(100000, 1000000));
+      const tokenHash = crypto
+        .createHash('sha256')
+        .update(`${user.email.toLowerCase()}:${otpCode}`)
+        .digest('hex');
+      const expiresMinutes = 10;
+      const expiresAt = new Date(Date.now() + expiresMinutes * 60 * 1000);
 
+      await authRepository.invalidateUnusedResetTokens(user.user_id);
       await authRepository.createPasswordResetToken(user.user_id, tokenHash, expiresAt);
 
-      if (process.env.NODE_ENV !== 'production') {
-        console.log(`[Password Reset Dev] Email: ${user.email} | Token: ${rawToken}`);
-      }
+      await sendPasswordResetOtpEmail({
+        toEmail: user.email,
+        toName: user.full_name,
+        otpCode,
+        expiresMinutes,
+      });
     }
   },
 
   /**
    * E05 — POST /api/v1/auth/password/reset
+   * Memverifikasi kode OTP 6 digit (+ email) dan memperbarui kata sandi.
    */
   async resetPassword(body: Record<string, unknown>) {
-    const rawToken = String(body.token ?? '').trim();
-    if (!rawToken) {
-      throw new ServiceError(422, 'ERR-VAL-02', 'Token reset wajib diisi.', 'token');
+    const rawCode = String(body.otp ?? body.token ?? '').trim();
+    if (!rawCode) {
+      throw new ServiceError(
+        422,
+        'ERR-VAL-02',
+        'Kode OTP reset password wajib diisi.',
+        'otp'
+      );
     }
 
-    const password = String(body.password ?? '');
+    const email = String(body.email ?? '').trim().toLowerCase();
+    const isSixDigitOtp = /^\d{6}$/.test(rawCode);
+    if (isSixDigitOtp && (!email || !EMAIL_REGEX.test(email))) {
+      throw new ServiceError(
+        422,
+        'ERR-VAL-01',
+        'Masukkan alamat email yang valid.',
+        'email'
+      );
+    }
+
+    const password = String(body.password ?? body.password_baru ?? '');
     validatePasswordStrength(password, 'password');
 
-    const konfirmasi = String(body.konfirmasi_password ?? body.confirmPassword ?? '');
+    const konfirmasi = String(
+      body.konfirmasi_password ?? body.confirmPassword ?? ''
+    );
     if (konfirmasi !== password) {
       throw new ServiceError(
         422,
@@ -341,14 +484,15 @@ export const authService = {
       );
     }
 
-    const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
+    const hashPayload = isSixDigitOtp ? `${email}:${rawCode}` : rawCode;
+    const tokenHash = crypto.createHash('sha256').update(hashPayload).digest('hex');
     const tokenRecord = await authRepository.findValidResetToken(tokenHash);
     if (!tokenRecord) {
       throw new ServiceError(
         422,
         'ERR-VAL-02',
-        'Token reset tidak valid atau sudah kedaluwarsa.',
-        'token'
+        'Kode OTP tidak valid atau sudah kedaluwarsa.',
+        isSixDigitOtp ? 'otp' : 'token'
       );
     }
 
@@ -358,6 +502,10 @@ export const authService = {
       tokenRecord.user_id,
       passwordHash
     );
+
+    if (email) {
+      await authRepository.clearFailedLogins(email);
+    }
   },
 
   async getProfile(userId: string) {

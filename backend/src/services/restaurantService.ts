@@ -74,8 +74,16 @@ export const restaurantService = {
         email: 'info@restoranmazaya.id',
       },
       media_sosial: [
-        { platform: 'Instagram', handle: '@mazayaresto', url: 'https://instagram.com/mazayaresto' },
-        { platform: 'TikTok', handle: '@mazayaresto', url: 'https://tiktok.com/@mazayaresto' },
+        {
+          platform: 'Instagram',
+          handle: '@mazaya.resto',
+          url: 'https://www.instagram.com/mazaya.resto?utm_source=ig_web_button_share_sheet&fqnt=ZDNlZDc0MzIxNw==',
+        },
+        {
+          platform: 'TikTok',
+          handle: '@mazaya.resto',
+          url: 'https://www.tiktok.com/@mazaya.resto?is_from_webapp=1&sender_device=pc',
+        },
       ],
       galeri: [],
     };

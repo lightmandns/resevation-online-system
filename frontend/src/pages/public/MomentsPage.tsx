@@ -14,6 +14,7 @@ import { useRestaurant } from '../../context/RestaurantContext';
 import { useAuth } from '../../context/AuthContext';
 import { buildWhatsAppLink } from '../../utils/format';
 import { PageTransition, Reveal } from '../../components/ui/Reveal';
+import { SocialIcon } from '../../components/ui/SocialIcon';
 
 const BANNER_SLIDES = [
   { src: '/img/acara-1.png', alt: 'Kebersamaan Komunitas di Mazaya' },
@@ -123,7 +124,10 @@ export const MomentsPage: React.FC = () => {
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-2 rounded-full border border-cream-50/40 bg-sage-900/45 px-5 py-3 text-sm font-semibold text-cream-50 backdrop-blur-md transition-colors hover:border-gold-300 hover:bg-sage-900/65"
                 >
-                  {primarySocial.platform} {primarySocial.handle}
+                  <SocialIcon platform={primarySocial.platform} className="h-4 w-4 shrink-0 text-gold-300" />
+                  <span>
+                    {primarySocial.platform} {primarySocial.handle}
+                  </span>
                   <ArrowUpRight className="h-4 w-4" />
                 </a>
               )}

@@ -17,6 +17,9 @@
         "responses": {
           "200": {
             "description": "OK"
+          },
+          "503": {
+            "description": "Service Unavailable"
           }
         }
       }
@@ -44,6 +47,36 @@
             }
           }
         }
+      }
+    },
+    "/api/v1/auth/verify-email": {
+      "post": {
+        "tags": [
+          "Auth (E01-E05)"
+        ],
+        "summary": "Verifikasi email registrasi dengan kode OTP 6 digit",
+        "description": "",
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        },
+        "security": []
+      }
+    },
+    "/api/v1/auth/resend-otp": {
+      "post": {
+        "tags": [
+          "Auth (E01-E05)"
+        ],
+        "summary": "Kirim ulang kode OTP verifikasi email (berlaku 10 menit)",
+        "description": "",
+        "responses": {
+          "default": {
+            "description": ""
+          }
+        },
+        "security": []
       }
     },
     "/api/v1/auth/login": {

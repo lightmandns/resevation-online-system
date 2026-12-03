@@ -32,9 +32,42 @@ export const register = async (req: Request, res: Response): Promise<void> => {
      } */
   try {
     const data = await authService.register(req.body ?? {});
-    sendSuccess(res, data, 'Registrasi berhasil', 201);
+    sendSuccess(
+      res,
+      data,
+      'Registrasi berhasil. Silakan masukkan kode OTP yang telah dikirim ke email Anda.',
+      201
+    );
   } catch (error) {
     handleError(res, 'E01 register', error);
+  }
+};
+
+export const verifyEmail = async (req: Request, res: Response): Promise<void> => {
+  // #swagger.tags = ['Auth (E01-E05)']
+  // #swagger.summary = 'Verifikasi email registrasi dengan kode OTP 6 digit'
+  // #swagger.security = []
+  try {
+    const data = await authService.verifyEmail(req.body ?? {});
+    sendSuccess(res, data, 'Email berhasil diverifikasi. Akun Anda kini aktif dan siap login.');
+  } catch (error) {
+    handleError(res, 'verifyEmail', error);
+  }
+};
+
+export const resendOtp = async (req: Request, res: Response): Promise<void> => {
+  // #swagger.tags = ['Auth (E01-E05)']
+  // #swagger.summary = 'Kirim ulang kode OTP verifikasi email (berlaku 10 menit)'
+  // #swagger.security = []
+  try {
+    await authService.resendVerificationOtp(req.body ?? {});
+    sendSuccess(
+      res,
+      {},
+      'Jika akun belum terverifikasi, kode OTP baru telah dikirim ke email Anda.'
+    );
+  } catch (error) {
+    handleError(res, 'resendOtp', error);
   }
 };
 

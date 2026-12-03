@@ -80,6 +80,7 @@ export const authRepository = {
     email: string;
     phone_number: string;
     password_hash: string;
+    is_active?: boolean;
   }): Promise<AuthUserRow> {
     const db = await getDb();
     const inserted = await db
@@ -91,7 +92,7 @@ export const authRepository = {
         email: data.email,
         phone_number: data.phone_number,
         password_hash: data.password_hash,
-        is_active: true,
+        is_active: data.is_active ?? true,
       });
 
     const createdId = inserted[0].user_id;
@@ -166,8 +167,21 @@ export const authRepository = {
   },
 
   // ==========================================================================
-  // PASSWORD RESET TOKENS (E04–E05)
+  // PASSWORD RESET TOKENS / OTP (E04–E05)
   // ==========================================================================
+  async invalidateUnusedResetTokens(userId: string): Promise<void> {
+    const db = await getDb();
+    await db
+      .update(passwordResetTokens)
+      .set({ used_at: sql`SYSDATETIMEOFFSET()` })
+      .where(
+        and(
+          eq(passwordResetTokens.user_id, userId),
+          isNull(passwordResetTokens.used_at)
+        )
+      );
+  },
+
   async createPasswordResetToken(
     userId: string,
     tokenHash: string,
@@ -217,6 +231,24 @@ export const authRepository = {
       await tx
         .update(users)
         .set({ password_hash: passwordHash })
+        .where(eq(users.user_id, userId));
+    });
+  },
+
+  async consumeVerificationTokenAndActivateUser(
+    tokenId: string,
+    userId: string
+  ): Promise<void> {
+    const db = await getDb();
+    await db.transaction(async (tx) => {
+      await tx
+        .update(passwordResetTokens)
+        .set({ used_at: sql`SYSDATETIMEOFFSET()` })
+        .where(eq(passwordResetTokens.token_id, tokenId));
+
+      await tx
+        .update(users)
+        .set({ is_active: true, updated_at: sql`SYSDATETIMEOFFSET()` })
         .where(eq(users.user_id, userId));
     });
   },

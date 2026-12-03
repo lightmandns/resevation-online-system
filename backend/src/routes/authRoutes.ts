@@ -1,6 +1,8 @@
 import { Router } from 'express';
 import {
   register,
+  verifyEmail,
+  resendOtp,
   login,
   logout,
   forgotPassword,
@@ -19,8 +21,10 @@ const authRateLimiter = createRateLimiter({
   message: 'Terlalu banyak percobaan autentikasi. Silakan coba lagi dalam beberapa menit.',
 });
 
-// Public auth routes (E01, E02, E04, E05)
+// Public auth routes (E01, E02, E04, E05 + Verifikasi Email OTP)
 router.post('/register', authRateLimiter, register);
+router.post('/verify-email', authRateLimiter, verifyEmail);
+router.post('/resend-otp', authRateLimiter, resendOtp);
 router.post('/login', authRateLimiter, login);
 router.post('/password/forgot', authRateLimiter, forgotPassword);
 router.post('/password/reset', authRateLimiter, resetPassword);

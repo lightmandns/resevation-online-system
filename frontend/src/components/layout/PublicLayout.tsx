@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useRestaurant } from '../../context/RestaurantContext';
+import { SocialIcon } from '../ui/SocialIcon';
 import { useToast } from '../../context/ToastContext';
 import { getDefaultRouteForRole, isStaffRole } from '../../utils/format';
 
@@ -355,10 +356,13 @@ export const PublicLayout: React.FC = () => {
                   key={soc.platform}
                   href={soc.url}
                   target="_blank"
-                  rel="noreferrer"
-                  className="rounded-full border border-cream-100/25 px-3 py-1 text-xs font-semibold text-cream-50 transition-colors hover:border-gold-300 hover:text-gold-200"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-full border border-cream-100/25 px-3 py-1.5 text-xs font-semibold text-cream-50 transition-colors hover:border-gold-300 hover:text-gold-200"
                 >
-                  {soc.platform} ({soc.handle})
+                  <SocialIcon platform={soc.platform} className="h-3.5 w-3.5 shrink-0 text-gold-300" />
+                  <span>
+                    {soc.platform} ({soc.handle})
+                  </span>
                 </a>
               ))}
             </div>

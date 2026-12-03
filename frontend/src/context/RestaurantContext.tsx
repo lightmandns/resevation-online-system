@@ -16,6 +16,18 @@ const OFFICIAL_PUBLIC_DETAILS = {
     telepon_display: '+62 819-9526-7651',
     whatsapp_url: 'https://wa.me/6281995267651',
   },
+  media_sosial: [
+    {
+      platform: 'Instagram',
+      handle: '@mazaya.resto',
+      url: 'https://www.instagram.com/mazaya.resto?utm_source=ig_web_button_share_sheet&fqnt=ZDNlZDc0MzIxNw==',
+    },
+    {
+      platform: 'TikTok',
+      handle: '@mazaya.resto',
+      url: 'https://www.tiktok.com/@mazaya.resto?is_from_webapp=1&sender_device=pc',
+    },
+  ],
 };
 
 const FALLBACK_RESTAURANT: RestaurantInfo = {
@@ -43,10 +55,7 @@ const FALLBACK_RESTAURANT: RestaurantInfo = {
     ...OFFICIAL_PUBLIC_DETAILS.kontak,
     email: 'info@restoranmazaya.id',
   },
-  media_sosial: [
-    { platform: 'Instagram', handle: '@mazayaresto', url: 'https://instagram.com/mazayaresto' },
-    { platform: 'TikTok', handle: '@mazayaresto', url: 'https://tiktok.com/@mazayaresto' },
-  ],
+  media_sosial: OFFICIAL_PUBLIC_DETAILS.media_sosial,
   galeri: [],
 };
 
@@ -82,6 +91,7 @@ export const RestaurantProvider: React.FC<{ children: React.ReactNode }> = ({ ch
               ...res.data.kontak,
               ...OFFICIAL_PUBLIC_DETAILS.kontak,
             },
+            media_sosial: OFFICIAL_PUBLIC_DETAILS.media_sosial,
           });
         }
       })
