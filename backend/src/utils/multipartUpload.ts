@@ -271,6 +271,14 @@ export const saveMediaImageFile = async (
     });
   }
 
+  if (process.env.NODE_ENV === 'production') {
+    throw new ServiceError(
+      503,
+      'ERR-SYS-01',
+      'Penyimpanan gambar cloud (Supabase Storage) belum dikonfigurasi pada server production.'
+    );
+  }
+
   console.warn(
     `[Storage] SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY belum diset. Menyimpan berkas ke disk lokal (storage/${folder}/).`
   );

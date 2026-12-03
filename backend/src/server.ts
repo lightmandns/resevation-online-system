@@ -86,7 +86,7 @@ if (swaggerEnabled) {
 
 // Health Check & Database Status
 app.get('/api/health', async (req: Request, res: Response) => {
-  let dbStatus = 'disconnected';
+  let dbStatus: 'connected' | 'disconnected' = 'disconnected';
   let dbError: string | null = null;
 
   try {
@@ -95,15 +95,16 @@ app.get('/api/health', async (req: Request, res: Response) => {
       dbStatus = 'connected';
     }
   } catch (err: any) {
-    dbError = err.message;
+    dbError = isProduction ? 'Database tidak dapat dijangkau.' : err.message;
   }
 
-  res.json({
-    status: 'online',
+  const isHealthy = dbStatus === 'connected';
+  res.status(isHealthy ? 200 : 503).json({
+    status: isHealthy ? 'online' : 'degraded',
     timestamp: new Date().toISOString(),
     database: {
       status: dbStatus,
-      error: dbError,
+      ...(dbError ? { error: dbError } : {}),
     },
     version: '1.0.0 (TypeScript)',
   });

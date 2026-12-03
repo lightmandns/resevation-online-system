@@ -3,11 +3,12 @@ import dotenv from 'dotenv';
 
 dotenv.config();
 
+const isProduction = process.env.NODE_ENV === 'production';
 const portValue = process.env.DB_PORT ? parseInt(process.env.DB_PORT, 10) : 1433;
 
 export const dbConfig: sql.config = {
-  user: process.env.DB_USER || 'dev_mazaya',
-  password: process.env.DB_PASSWORD || 'Mazaya2026',
+  user: process.env.DB_USER || (isProduction ? '' : 'dev_mazaya'),
+  password: process.env.DB_PASSWORD || (isProduction ? '' : 'Mazaya2026'),
   server: process.env.DB_SERVER || 'localhost',
   database: process.env.DB_DATABASE || 'MazayaDB',
   port: isNaN(portValue) ? 1433 : portValue,

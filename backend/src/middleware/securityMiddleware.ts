@@ -9,19 +9,60 @@ const PLACEHOLDER_SECRETS = new Set([
   'secret',
 ]);
 
+const PLACEHOLDER_DB_PASSWORDS = new Set(['Mazaya2026', 'password', '123456', 'changeme']);
+
 let warnedDevFallback = false;
 
 /**
  * Validasi konfigurasi wajib saat NODE_ENV=production (fail-fast).
+ * Catatan: Midtrans tetap diizinkan dalam mode Sandbox (MIDTRANS_IS_PRODUCTION=false).
  */
 export const validateProductionEnv = (): void => {
   if (process.env.NODE_ENV !== 'production') return;
 
+  const errors: string[] = [];
+
+  // 1. JWT Secret
   const secret = (process.env.JWT_SECRET || '').trim();
   if (!secret || secret.length < 32 || PLACEHOLDER_SECRETS.has(secret)) {
-    console.error(
-      '[FATAL] JWT_SECRET wajib diisi minimal 32 karakter acak yang kuat saat NODE_ENV=production.'
-    );
+    errors.push('JWT_SECRET wajib diisi minimal 32 karakter acak yang kuat.');
+  }
+
+  // 2. Frontend URL (CORS)
+  const frontendUrl = (process.env.FRONTEND_URL || '').trim();
+  if (!frontendUrl) {
+    errors.push('FRONTEND_URL wajib diisi (contoh: https://domain-anda.vercel.app).');
+  } else if (/localhost|127\.0\.0\.1/i.test(frontendUrl)) {
+    errors.push('FRONTEND_URL di production tidak boleh mengarah ke localhost.');
+  }
+
+  // 3. Database Credentials
+  const dbUser = (process.env.DB_USER || '').trim();
+  const dbPassword = (process.env.DB_PASSWORD || '').trim();
+  if (!dbUser || !dbPassword) {
+    errors.push('DB_USER dan DB_PASSWORD wajib diisi di environment production.');
+  } else if (PLACEHOLDER_DB_PASSWORDS.has(dbPassword)) {
+    errors.push('DB_PASSWORD masih menggunakan password default development. Wajib diganti.');
+  }
+
+  // 4. Supabase Storage (wajib agar upload tidak fallback ke disk lokal)
+  const supabaseUrl = (process.env.SUPABASE_URL || '').trim();
+  const supabaseKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+  if (!supabaseUrl || !supabaseKey || supabaseUrl.includes('xxxxxxxx')) {
+    errors.push('SUPABASE_URL dan SUPABASE_SERVICE_ROLE_KEY wajib diisi dengan nilai valid.');
+  }
+
+  // 5. Midtrans Server Key (mendukung Sandbox maupun Production)
+  const midtransKey = (process.env.MIDTRANS_SERVER_KEY || '').trim();
+  if (!midtransKey || midtransKey.includes('xxxx')) {
+    errors.push('MIDTRANS_SERVER_KEY wajib diisi (gunakan key Sandbox jika mode sandbox).');
+  }
+
+  if (errors.length > 0) {
+    console.error('[FATAL] Konfigurasi environment production belum lengkap/valid:');
+    for (const err of errors) {
+      console.error(`  - ${err}`);
+    }
     process.exit(1);
   }
 };
