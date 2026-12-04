@@ -5,6 +5,7 @@ import { authRepository, AuthUserRow } from '../repositories/authRepository.js';
 import { recordSecurityAudit } from '../utils/auditHelper.js';
 import { blacklistToken } from '../utils/tokenBlacklist.js';
 import { isValidUuid, ServiceError } from '../utils/errors.js';
+import { getJwtSecret } from '../middleware/securityMiddleware.js';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const NAME_REGEX = /^[A-Za-zÀ-ÖØ-öø-ÿ\s]+$/;
@@ -244,7 +245,7 @@ export const authService = {
         full_name: user.full_name,
         role: user.role_name,
       },
-      process.env.JWT_SECRET || 'default_secret_key',
+      getJwtSecret(),
       { expiresIn: expiresInSeconds }
     );
 

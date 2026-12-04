@@ -9,14 +9,21 @@ import {
   updateProfile,
 } from '../controllers/authController.js';
 import { authenticateJwt } from '../middleware/v1AuthMiddleware.js';
+import { createRateLimiter } from '../middleware/securityMiddleware.js';
 
 const router = Router();
 
+const authRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000, // 15 menit
+  max: 30,
+  message: 'Terlalu banyak percobaan autentikasi. Silakan coba lagi dalam beberapa menit.',
+});
+
 // Public auth routes (E01, E02, E04, E05)
-router.post('/register', register);
-router.post('/login', login);
-router.post('/password/forgot', forgotPassword);
-router.post('/password/reset', resetPassword);
+router.post('/register', authRateLimiter, register);
+router.post('/login', authRateLimiter, login);
+router.post('/password/forgot', authRateLimiter, forgotPassword);
+router.post('/password/reset', authRateLimiter, resetPassword);
 
 // Protected auth routes (E03 + profil sendiri)
 router.post('/logout', authenticateJwt, logout);

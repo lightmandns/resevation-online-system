@@ -2,6 +2,7 @@ import { promosiRepository, PromosiRow } from '../repositories/promosiRepository
 import { AuditActor } from '../utils/auditHelper.js';
 import { parsePagination, PaginationMeta } from '../utils/apiResponse.js';
 import { isValidUuid, ServiceError } from '../utils/errors.js';
+import { deleteSupabaseObjectByUrl } from '../utils/supabaseStorage.js';
 
 const formatPublicPromosi = (row: PromosiRow) => ({
   id: row.promosi_id,
@@ -247,6 +248,10 @@ export const promosiService = {
       actor
     );
 
+    if (existing.link_foto && existing.link_foto !== gambarUrl) {
+      await deleteSupabaseObjectByUrl(existing.link_foto);
+    }
+
     return formatAdminPromosi(updated);
   },
 
@@ -264,5 +269,8 @@ export const promosiService = {
     }
 
     await promosiRepository.remove(promosiId, existing, actor);
+    if (existing.link_foto) {
+      await deleteSupabaseObjectByUrl(existing.link_foto);
+    }
   },
 };
