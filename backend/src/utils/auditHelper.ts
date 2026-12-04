@@ -1,4 +1,4 @@
-import { getPool, sql } from '../config/db.js';
+import { getDb, auditLog, type DbTransaction } from '../db/index.js';
 import { isValidUuid } from './errors.js';
 
 export interface AuditActor {
@@ -25,49 +25,32 @@ export interface AuditLogInput {
   newValues?: unknown;
 }
 
-/**
- * Mencatat audit log di dalam transaksi SQL yang sama (atomik).
- * Jika pencatatan gagal, transaksi pemanggil harus di-rollback (ERR-AUD-01).
- */
-export const insertAuditLogInTx = async (
-  tx: sql.Transaction,
-  input: AuditLogInput
-): Promise<void> => {
-  const req = new sql.Request(tx);
-  const validUserId = isValidUuid(input.actor.userId) ? input.actor.userId : null;
-  const validResourceId = isValidUuid(input.resourceId) ? input.resourceId : null;
-
-  req.input('user_id', sql.UniqueIdentifier, validUserId);
-  req.input('user_email', sql.NVarChar(150), (input.actor.userEmail || 'system').slice(0, 150));
-  req.input('action_type', sql.NVarChar(50), input.actionType);
-  req.input('resource_type', sql.NVarChar(50), input.resourceType || null);
-  req.input('resource_id', sql.UniqueIdentifier, validResourceId);
-  req.input(
-    'old_values',
-    sql.NVarChar(sql.MAX),
+const buildAuditRow = (input: AuditLogInput, defaultEmail: string) => ({
+  user_id: isValidUuid(input.actor.userId) ? input.actor.userId : null,
+  user_email: (input.actor.userEmail || defaultEmail).slice(0, 150),
+  action_type: input.actionType,
+  resource_type: input.resourceType || null,
+  resource_id: isValidUuid(input.resourceId) ? input.resourceId : null,
+  old_values:
     input.oldValues !== undefined && input.oldValues !== null
       ? JSON.stringify(input.oldValues)
-      : null
-  );
-  req.input(
-    'new_values',
-    sql.NVarChar(sql.MAX),
+      : null,
+  new_values:
     input.newValues !== undefined && input.newValues !== null
       ? JSON.stringify(input.newValues)
-      : null
-  );
-  req.input('ip_address', sql.VarChar(45), (input.actor.ipAddress || '0.0.0.0').slice(0, 45));
+      : null,
+  ip_address: (input.actor.ipAddress || '0.0.0.0').slice(0, 45),
+});
 
-  await req.query(`
-    INSERT INTO dbo.audit_log (
-      user_id, user_email, action_type, resource_type, resource_id,
-      old_values, new_values, ip_address
-    )
-    VALUES (
-      @user_id, @user_email, @action_type, @resource_type, @resource_id,
-      @old_values, @new_values, @ip_address
-    )
-  `);
+/**
+ * Mencatat audit log di dalam transaksi Drizzle ORM yang sama (atomik).
+ * Jika pencatatan gagal, transaksi pemanggil otomatis di-rollback (ERR-AUD-01).
+ */
+export const insertAuditLogInTx = async (
+  tx: DbTransaction,
+  input: AuditLogInput
+): Promise<void> => {
+  await tx.insert(auditLog).values(buildAuditRow(input, 'system'));
 };
 
 /**
@@ -75,42 +58,8 @@ export const insertAuditLogInTx = async (
  */
 export const recordSecurityAudit = async (input: AuditLogInput): Promise<void> => {
   try {
-    const pool = await getPool();
-    const req = pool.request();
-    const validUserId = isValidUuid(input.actor.userId) ? input.actor.userId : null;
-    const validResourceId = isValidUuid(input.resourceId) ? input.resourceId : null;
-
-    req.input('user_id', sql.UniqueIdentifier, validUserId);
-    req.input('user_email', sql.NVarChar(150), (input.actor.userEmail || 'anonymous').slice(0, 150));
-    req.input('action_type', sql.NVarChar(50), input.actionType);
-    req.input('resource_type', sql.NVarChar(50), input.resourceType || null);
-    req.input('resource_id', sql.UniqueIdentifier, validResourceId);
-    req.input(
-      'old_values',
-      sql.NVarChar(sql.MAX),
-      input.oldValues !== undefined && input.oldValues !== null
-        ? JSON.stringify(input.oldValues)
-        : null
-    );
-    req.input(
-      'new_values',
-      sql.NVarChar(sql.MAX),
-      input.newValues !== undefined && input.newValues !== null
-        ? JSON.stringify(input.newValues)
-        : null
-    );
-    req.input('ip_address', sql.VarChar(45), (input.actor.ipAddress || '0.0.0.0').slice(0, 45));
-
-    await req.query(`
-      INSERT INTO dbo.audit_log (
-        user_id, user_email, action_type, resource_type, resource_id,
-        old_values, new_values, ip_address
-      )
-      VALUES (
-        @user_id, @user_email, @action_type, @resource_type, @resource_id,
-        @old_values, @new_values, @ip_address
-      )
-    `);
+    const db = await getDb();
+    await db.insert(auditLog).values(buildAuditRow(input, 'anonymous'));
   } catch (err) {
     console.error('[Security Audit Error]', err);
   }

@@ -1,4 +1,5 @@
-import { getPool, sql } from '../config/db.js';
+import { and, asc, count, desc, eq, gte, like, lte, sql, type SQL } from 'drizzle-orm';
+import { getDb, stok, userStok, type DbTransaction } from '../db/index.js';
 import { AuditActor, insertAuditLogInTx } from '../utils/auditHelper.js';
 import { isValidUuid } from '../utils/errors.js';
 
@@ -13,6 +14,24 @@ export interface StokRow {
   updated_at: Date;
 }
 
+const ensureUserStokLink = async (
+  tx: DbTransaction,
+  userId: string,
+  bahanId: string
+): Promise<void> => {
+  const existingLink = await tx
+    .select({ user_id: userStok.user_id })
+    .from(userStok)
+    .where(and(eq(userStok.user_id, userId), eq(userStok.bahan_id, bahanId)));
+
+  if (existingLink.length === 0) {
+    await tx.insert(userStok).values({
+      user_id: userId,
+      bahan_id: bahanId,
+    });
+  }
+};
+
 export const stokRepository = {
   async list(filter: {
     namaBahan?: string;
@@ -21,69 +40,48 @@ export const stokRepository = {
     offset: number;
     perPage: number;
   }): Promise<{ rows: StokRow[]; total: number }> {
-    const pool = await getPool();
-    const conditions: string[] = [];
-    const countReq = pool.request();
-    const dataReq = pool.request();
+    const db = await getDb();
+    const conditions: SQL[] = [];
 
     if (filter.namaBahan) {
-      conditions.push('nama_bahan LIKE @nama_bahan');
-      const pattern = `%${filter.namaBahan}%`;
-      countReq.input('nama_bahan', sql.NVarChar(105), pattern);
-      dataReq.input('nama_bahan', sql.NVarChar(105), pattern);
+      conditions.push(like(stok.nama_bahan, `%${filter.namaBahan}%`));
     }
-
     if (filter.tanggalDari) {
-      conditions.push('tanggal_masuk >= @tanggal_dari');
-      countReq.input('tanggal_dari', sql.Date, filter.tanggalDari);
-      dataReq.input('tanggal_dari', sql.Date, filter.tanggalDari);
+      conditions.push(gte(stok.tanggal_masuk, new Date(filter.tanggalDari)));
     }
-
     if (filter.tanggalSampai) {
-      conditions.push('tanggal_masuk <= @tanggal_sampai');
-      countReq.input('tanggal_sampai', sql.Date, filter.tanggalSampai);
-      dataReq.input('tanggal_sampai', sql.Date, filter.tanggalSampai);
+      conditions.push(lte(stok.tanggal_masuk, new Date(filter.tanggalSampai)));
     }
 
-    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+    const whereCond = conditions.length > 0 ? and(...conditions) : undefined;
 
-    const countResult = await countReq.query<{ total: number }>(`
-      SELECT COUNT(*) AS total FROM dbo.stok ${whereClause}
-    `);
-    const total = countResult.recordset[0]?.total ?? 0;
+    const countRes = await db.select({ total: count() }).from(stok).where(whereCond);
+    const total = Number(countRes[0]?.total ?? 0);
 
-    dataReq.input('offset', sql.Int, filter.offset);
-    dataReq.input('perPage', sql.Int, filter.perPage);
+    const rows = await db
+      .select()
+      .from(stok)
+      .where(whereCond)
+      .orderBy(desc(stok.tanggal_masuk), asc(stok.nama_bahan))
+      .offset(filter.offset)
+      .fetch(filter.perPage);
 
-    const dataResult = await dataReq.query<StokRow>(`
-      SELECT *
-      FROM dbo.stok
-      ${whereClause}
-      ORDER BY tanggal_masuk DESC, nama_bahan ASC
-      OFFSET @offset ROWS FETCH NEXT @perPage ROWS ONLY
-    `);
-
-    return { rows: dataResult.recordset, total };
+    return { rows, total };
   },
 
   async findById(bahanId: string): Promise<StokRow | null> {
-    const pool = await getPool();
-    const req = pool.request();
-    req.input('bahan_id', sql.UniqueIdentifier, bahanId);
-    const result = await req.query<StokRow>(`
-      SELECT * FROM dbo.stok WHERE bahan_id = @bahan_id
-    `);
-    return result.recordset[0] ?? null;
+    const db = await getDb();
+    const rows = await db.select().from(stok).where(eq(stok.bahan_id, bahanId));
+    return rows[0] ?? null;
   },
 
   async findByName(namaBahan: string): Promise<StokRow | null> {
-    const pool = await getPool();
-    const req = pool.request();
-    req.input('nama_bahan', sql.NVarChar(100), namaBahan);
-    const result = await req.query<StokRow>(`
-      SELECT * FROM dbo.stok WHERE LOWER(nama_bahan) = LOWER(@nama_bahan)
-    `);
-    return result.recordset[0] ?? null;
+    const db = await getDb();
+    const rows = await db
+      .select()
+      .from(stok)
+      .where(sql`LOWER(${stok.nama_bahan}) = LOWER(${namaBahan})`);
+    return rows[0] ?? null;
   },
 
   /**
@@ -101,33 +99,25 @@ export const stokRepository = {
     existing: StokRow | null,
     actor: AuditActor
   ): Promise<StokRow> {
-    const pool = await getPool();
-    const tx = new sql.Transaction(pool);
-    await tx.begin();
-
-    try {
+    const db = await getDb();
+    return db.transaction(async (tx) => {
       let resultRow: StokRow;
+      const tanggalDate = new Date(data.tanggal_masuk);
 
       if (existing) {
-        const updateReq = new sql.Request(tx);
-        updateReq.input('bahan_id', sql.UniqueIdentifier, existing.bahan_id);
-        updateReq.input('jumlah', sql.Decimal(12, 3), data.jumlah);
-        updateReq.input('satuan', sql.NVarChar(20), data.satuan);
-        updateReq.input('harga_satuan', sql.Decimal(12, 2), data.harga_satuan);
-        updateReq.input('tanggal_masuk', sql.Date, data.tanggal_masuk);
+        const updated = await tx
+          .update(stok)
+          .set({
+            jumlah_stok: sql`${stok.jumlah_stok} + ${data.jumlah}`,
+            satuan: data.satuan,
+            harga_satuan: data.harga_satuan,
+            tanggal_masuk: tanggalDate,
+            updated_at: sql`SYSDATETIMEOFFSET()`,
+          })
+          .output()
+          .where(eq(stok.bahan_id, existing.bahan_id));
 
-        const updated = await updateReq.query<StokRow>(`
-          UPDATE dbo.stok
-          SET
-            jumlah_stok = jumlah_stok + @jumlah,
-            satuan = @satuan,
-            harga_satuan = @harga_satuan,
-            tanggal_masuk = @tanggal_masuk,
-            updated_at = SYSDATETIMEOFFSET()
-          OUTPUT INSERTED.*
-          WHERE bahan_id = @bahan_id
-        `);
-        resultRow = updated.recordset[0];
+        resultRow = updated[0];
 
         await insertAuditLogInTx(tx, {
           actor,
@@ -138,19 +128,18 @@ export const stokRepository = {
           newValues: resultRow,
         });
       } else {
-        const insertReq = new sql.Request(tx);
-        insertReq.input('nama_bahan', sql.NVarChar(100), data.nama_bahan);
-        insertReq.input('jumlah_stok', sql.Decimal(12, 3), data.jumlah);
-        insertReq.input('satuan', sql.NVarChar(20), data.satuan);
-        insertReq.input('harga_satuan', sql.Decimal(12, 2), data.harga_satuan);
-        insertReq.input('tanggal_masuk', sql.Date, data.tanggal_masuk);
+        const inserted = await tx
+          .insert(stok)
+          .output()
+          .values({
+            nama_bahan: data.nama_bahan,
+            jumlah_stok: data.jumlah,
+            satuan: data.satuan,
+            harga_satuan: data.harga_satuan,
+            tanggal_masuk: tanggalDate,
+          });
 
-        const inserted = await insertReq.query<StokRow>(`
-          INSERT INTO dbo.stok (nama_bahan, jumlah_stok, satuan, harga_satuan, tanggal_masuk)
-          OUTPUT INSERTED.*
-          VALUES (@nama_bahan, @jumlah_stok, @satuan, @harga_satuan, @tanggal_masuk)
-        `);
-        resultRow = inserted.recordset[0];
+        resultRow = inserted[0];
 
         await insertAuditLogInTx(tx, {
           actor,
@@ -163,23 +152,11 @@ export const stokRepository = {
       }
 
       if (isValidUuid(actor.userId)) {
-        const linkReq = new sql.Request(tx);
-        linkReq.input('user_id', sql.UniqueIdentifier, actor.userId);
-        linkReq.input('bahan_id', sql.UniqueIdentifier, resultRow.bahan_id);
-        await linkReq.query(`
-          IF NOT EXISTS (
-            SELECT 1 FROM dbo.user_stok WHERE user_id = @user_id AND bahan_id = @bahan_id
-          )
-          INSERT INTO dbo.user_stok (user_id, bahan_id) VALUES (@user_id, @bahan_id)
-        `);
+        await ensureUserStokLink(tx, actor.userId, resultRow.bahan_id);
       }
 
-      await tx.commit();
       return resultRow;
-    } catch (error) {
-      await tx.rollback();
-      throw error;
-    }
+    });
   },
 
   /**
@@ -191,36 +168,21 @@ export const stokRepository = {
     jumlahBaru: number,
     actor: AuditActor
   ): Promise<StokRow> {
-    const pool = await getPool();
-    const tx = new sql.Transaction(pool);
-    await tx.begin();
+    const db = await getDb();
+    return db.transaction(async (tx) => {
+      const updated = await tx
+        .update(stok)
+        .set({
+          jumlah_stok: jumlahBaru,
+          updated_at: sql`SYSDATETIMEOFFSET()`,
+        })
+        .output()
+        .where(eq(stok.bahan_id, bahanId));
 
-    try {
-      const req = new sql.Request(tx);
-      req.input('bahan_id', sql.UniqueIdentifier, bahanId);
-      req.input('jumlah_stok', sql.Decimal(12, 3), jumlahBaru);
-
-      const updated = await req.query<StokRow>(`
-        UPDATE dbo.stok
-        SET
-          jumlah_stok = @jumlah_stok,
-          updated_at = SYSDATETIMEOFFSET()
-        OUTPUT INSERTED.*
-        WHERE bahan_id = @bahan_id
-      `);
-
-      const newRow = updated.recordset[0];
+      const newRow = updated[0];
 
       if (isValidUuid(actor.userId)) {
-        const linkReq = new sql.Request(tx);
-        linkReq.input('user_id', sql.UniqueIdentifier, actor.userId);
-        linkReq.input('bahan_id', sql.UniqueIdentifier, bahanId);
-        await linkReq.query(`
-          IF NOT EXISTS (
-            SELECT 1 FROM dbo.user_stok WHERE user_id = @user_id AND bahan_id = @bahan_id
-          )
-          INSERT INTO dbo.user_stok (user_id, bahan_id) VALUES (@user_id, @bahan_id)
-        `);
+        await ensureUserStokLink(tx, actor.userId, bahanId);
       }
 
       await insertAuditLogInTx(tx, {
@@ -232,11 +194,7 @@ export const stokRepository = {
         newValues: newRow,
       });
 
-      await tx.commit();
       return newRow;
-    } catch (error) {
-      await tx.rollback();
-      throw error;
-    }
+    });
   },
 };

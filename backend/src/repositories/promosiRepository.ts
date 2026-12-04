@@ -1,4 +1,5 @@
-import { getPool, sql } from '../config/db.js';
+import { and, count, desc, eq, gte, isNull, lte, or, sql } from 'drizzle-orm';
+import { getDb, promosi } from '../db/index.js';
 import { AuditActor, insertAuditLogInTx } from '../utils/auditHelper.js';
 
 export interface PromosiRow {
@@ -14,16 +15,21 @@ export interface PromosiRow {
 
 export const promosiRepository = {
   async listPublicActive(): Promise<PromosiRow[]> {
-    const pool = await getPool();
-    const result = await pool.request().query<PromosiRow>(`
-      SELECT *
-      FROM dbo.promosi
-      WHERE is_active = 1
-        AND periode_mulai <= SYSDATETIMEOFFSET()
-        AND (periode_selesai IS NULL OR periode_selesai >= SYSDATETIMEOFFSET())
-      ORDER BY periode_mulai DESC
-    `);
-    return result.recordset;
+    const db = await getDb();
+    return db
+      .select()
+      .from(promosi)
+      .where(
+        and(
+          eq(promosi.is_active, true),
+          lte(promosi.periode_mulai, sql`SYSDATETIMEOFFSET()`),
+          or(
+            isNull(promosi.periode_selesai),
+            gte(promosi.periode_selesai, sql`SYSDATETIMEOFFSET()`)
+          )
+        )
+      )
+      .orderBy(desc(promosi.periode_mulai));
   },
 
   async listAdmin(filter: {
@@ -31,44 +37,28 @@ export const promosiRepository = {
     offset: number;
     perPage: number;
   }): Promise<{ rows: PromosiRow[]; total: number }> {
-    const pool = await getPool();
-    const countReq = pool.request();
-    const dataReq = pool.request();
-    let whereClause = '';
+    const db = await getDb();
+    const whereCond =
+      filter.aktif !== undefined ? eq(promosi.is_active, filter.aktif) : undefined;
 
-    if (filter.aktif !== undefined) {
-      whereClause = 'WHERE is_active = @aktif';
-      countReq.input('aktif', sql.Bit, filter.aktif ? 1 : 0);
-      dataReq.input('aktif', sql.Bit, filter.aktif ? 1 : 0);
-    }
+    const countRes = await db.select({ total: count() }).from(promosi).where(whereCond);
+    const total = Number(countRes[0]?.total ?? 0);
 
-    const countResult = await countReq.query<{ total: number }>(`
-      SELECT COUNT(*) AS total FROM dbo.promosi ${whereClause}
-    `);
-    const total = countResult.recordset[0]?.total ?? 0;
+    const rows = await db
+      .select()
+      .from(promosi)
+      .where(whereCond)
+      .orderBy(desc(promosi.created_at))
+      .offset(filter.offset)
+      .fetch(filter.perPage);
 
-    dataReq.input('offset', sql.Int, filter.offset);
-    dataReq.input('perPage', sql.Int, filter.perPage);
-
-    const dataResult = await dataReq.query<PromosiRow>(`
-      SELECT *
-      FROM dbo.promosi
-      ${whereClause}
-      ORDER BY created_at DESC
-      OFFSET @offset ROWS FETCH NEXT @perPage ROWS ONLY
-    `);
-
-    return { rows: dataResult.recordset, total };
+    return { rows, total };
   },
 
   async findById(promosiId: string): Promise<PromosiRow | null> {
-    const pool = await getPool();
-    const req = pool.request();
-    req.input('promosi_id', sql.UniqueIdentifier, promosiId);
-    const result = await req.query<PromosiRow>(`
-      SELECT * FROM dbo.promosi WHERE promosi_id = @promosi_id
-    `);
-    return result.recordset[0] ?? null;
+    const db = await getDb();
+    const rows = await db.select().from(promosi).where(eq(promosi.promosi_id, promosiId));
+    return rows[0] ?? null;
   },
 
   async create(
@@ -82,30 +72,21 @@ export const promosiRepository = {
     },
     actor: AuditActor
   ): Promise<PromosiRow> {
-    const pool = await getPool();
-    const tx = new sql.Transaction(pool);
-    await tx.begin();
+    const db = await getDb();
+    return db.transaction(async (tx) => {
+      const inserted = await tx
+        .insert(promosi)
+        .output()
+        .values({
+          judul: data.judul,
+          deskripsi: data.deskripsi,
+          link_foto: data.link_foto,
+          periode_mulai: data.periode_mulai,
+          periode_selesai: data.periode_selesai,
+          is_active: data.is_active,
+        });
 
-    try {
-      const req = new sql.Request(tx);
-      req.input('judul', sql.NVarChar(150), data.judul);
-      req.input('deskripsi', sql.NVarChar(1000), data.deskripsi);
-      req.input('link_foto', sql.NVarChar(255), data.link_foto);
-      req.input('periode_mulai', sql.DateTimeOffset(0), data.periode_mulai);
-      req.input('periode_selesai', sql.DateTimeOffset(0), data.periode_selesai);
-      req.input('is_active', sql.Bit, data.is_active ? 1 : 0);
-
-      const inserted = await req.query<PromosiRow>(`
-        INSERT INTO dbo.promosi (
-          judul, deskripsi, link_foto, periode_mulai, periode_selesai, is_active
-        )
-        OUTPUT INSERTED.*
-        VALUES (
-          @judul, @deskripsi, @link_foto, @periode_mulai, @periode_selesai, @is_active
-        )
-      `);
-
-      const row = inserted.recordset[0];
+      const row = inserted[0];
 
       await insertAuditLogInTx(tx, {
         actor,
@@ -116,12 +97,8 @@ export const promosiRepository = {
         newValues: row,
       });
 
-      await tx.commit();
       return row;
-    } catch (error) {
-      await tx.rollback();
-      throw error;
-    }
+    });
   },
 
   async update(
@@ -137,34 +114,22 @@ export const promosiRepository = {
     },
     actor: AuditActor
   ): Promise<PromosiRow> {
-    const pool = await getPool();
-    const tx = new sql.Transaction(pool);
-    await tx.begin();
+    const db = await getDb();
+    return db.transaction(async (tx) => {
+      const updated = await tx
+        .update(promosi)
+        .set({
+          judul: data.judul,
+          deskripsi: data.deskripsi,
+          link_foto: data.link_foto,
+          periode_mulai: data.periode_mulai,
+          periode_selesai: data.periode_selesai,
+          is_active: data.is_active,
+        })
+        .output()
+        .where(eq(promosi.promosi_id, promosiId));
 
-    try {
-      const req = new sql.Request(tx);
-      req.input('promosi_id', sql.UniqueIdentifier, promosiId);
-      req.input('judul', sql.NVarChar(150), data.judul);
-      req.input('deskripsi', sql.NVarChar(1000), data.deskripsi);
-      req.input('link_foto', sql.NVarChar(255), data.link_foto);
-      req.input('periode_mulai', sql.DateTimeOffset(0), data.periode_mulai);
-      req.input('periode_selesai', sql.DateTimeOffset(0), data.periode_selesai);
-      req.input('is_active', sql.Bit, data.is_active ? 1 : 0);
-
-      const updated = await req.query<PromosiRow>(`
-        UPDATE dbo.promosi
-        SET
-          judul = @judul,
-          deskripsi = @deskripsi,
-          link_foto = @link_foto,
-          periode_mulai = @periode_mulai,
-          periode_selesai = @periode_selesai,
-          is_active = @is_active
-        OUTPUT INSERTED.*
-        WHERE promosi_id = @promosi_id
-      `);
-
-      const newRow = updated.recordset[0];
+      const newRow = updated[0];
 
       await insertAuditLogInTx(tx, {
         actor,
@@ -175,24 +140,14 @@ export const promosiRepository = {
         newValues: newRow,
       });
 
-      await tx.commit();
       return newRow;
-    } catch (error) {
-      await tx.rollback();
-      throw error;
-    }
+    });
   },
 
   async remove(promosiId: string, oldRow: PromosiRow, actor: AuditActor): Promise<void> {
-    const pool = await getPool();
-    const tx = new sql.Transaction(pool);
-    await tx.begin();
-
-    try {
-      const req = new sql.Request(tx);
-      req.input('promosi_id', sql.UniqueIdentifier, promosiId);
-
-      await req.query(`DELETE FROM dbo.promosi WHERE promosi_id = @promosi_id`);
+    const db = await getDb();
+    await db.transaction(async (tx) => {
+      await tx.delete(promosi).where(eq(promosi.promosi_id, promosiId));
 
       await insertAuditLogInTx(tx, {
         actor,
@@ -202,11 +157,6 @@ export const promosiRepository = {
         oldValues: oldRow,
         newValues: null,
       });
-
-      await tx.commit();
-    } catch (error) {
-      await tx.rollback();
-      throw error;
-    }
+    });
   },
 };

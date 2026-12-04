@@ -1,6 +1,35 @@
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
-import { getPool, sql } from '../config/db.js';
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  gt,
+  inArray,
+  like,
+  lt,
+  ne,
+  or,
+  sql,
+  type SQL,
+} from 'drizzle-orm';
+import {
+  getDb,
+  systemSettings,
+  blokmeja,
+  reservasi,
+  reservasiBlok,
+  reservasiStatusHistory,
+  pembayaran,
+  detailPesanan,
+  menus,
+  ulasan,
+  users,
+  roles,
+  type DbClient,
+} from '../db/index.js';
 import { AuditActor, insertAuditLogInTx } from '../utils/auditHelper.js';
 import { ServiceError } from '../utils/errors.js';
 
@@ -71,6 +100,88 @@ export interface ReservasiListRow extends ReservasiRow {
   has_review: boolean | number;
 }
 
+/**
+ * Helper ORM untuk memperkaya daftar reservasi dengan blok_list, nominal_dp, status_dp,
+ * status_pelunasan, dan has_review tanpa subquery raw SQL.
+ */
+async function enrichReservationList(
+  db: DbClient,
+  reservasiIds: string[]
+): Promise<{
+  blokListMap: Map<string, string>;
+  nominalDpMap: Map<string, number>;
+  statusDpMap: Map<string, string>;
+  statusPelunasanMap: Map<string, string>;
+  reviewSet: Set<string>;
+}> {
+  const blokListMap = new Map<string, string>();
+  const nominalDpMap = new Map<string, number>();
+  const statusDpMap = new Map<string, string>();
+  const statusPelunasanMap = new Map<string, string>();
+  const reviewSet = new Set<string>();
+
+  if (reservasiIds.length === 0) {
+    return { blokListMap, nominalDpMap, statusDpMap, statusPelunasanMap, reviewSet };
+  }
+
+  const [blokRows, payRows, revRows] = await Promise.all([
+    db
+      .select({
+        reservasi_id: reservasiBlok.reservasi_id,
+        nama_blok: blokmeja.nama_blok,
+        nominal_dp: blokmeja.nominal_dp,
+      })
+      .from(reservasiBlok)
+      .innerJoin(blokmeja, eq(blokmeja.blok_id, reservasiBlok.blok_id))
+      .where(inArray(reservasiBlok.reservasi_id, reservasiIds)),
+    db
+      .select({
+        reservasi_id: pembayaran.reservasi_id,
+        jenis_pembayaran: pembayaran.jenis_pembayaran,
+        status: pembayaran.status,
+        created_at: pembayaran.created_at,
+      })
+      .from(pembayaran)
+      .where(inArray(pembayaran.reservasi_id, reservasiIds))
+      .orderBy(desc(pembayaran.created_at)),
+    db
+      .select({ reservasi_id: ulasan.reservasi_id })
+      .from(ulasan)
+      .where(inArray(ulasan.reservasi_id, reservasiIds)),
+  ]);
+
+  const blokNamesGrouped = new Map<string, string[]>();
+  for (const br of blokRows) {
+    const arr = blokNamesGrouped.get(br.reservasi_id) ?? [];
+    arr.push(br.nama_blok);
+    blokNamesGrouped.set(br.reservasi_id, arr);
+    nominalDpMap.set(
+      br.reservasi_id,
+      (nominalDpMap.get(br.reservasi_id) ?? 0) + Number(br.nominal_dp)
+    );
+  }
+  for (const [resId, names] of blokNamesGrouped.entries()) {
+    blokListMap.set(resId, names.join(', '));
+  }
+
+  for (const pr of payRows) {
+    if (pr.jenis_pembayaran === 'DP' && !statusDpMap.has(pr.reservasi_id)) {
+      statusDpMap.set(pr.reservasi_id, pr.status);
+    } else if (
+      pr.jenis_pembayaran === 'Pelunasan' &&
+      !statusPelunasanMap.has(pr.reservasi_id)
+    ) {
+      statusPelunasanMap.set(pr.reservasi_id, pr.status);
+    }
+  }
+
+  for (const rv of revRows) {
+    reviewSet.add(rv.reservasi_id);
+  }
+
+  return { blokListMap, nominalDpMap, statusDpMap, statusPelunasanMap, reviewSet };
+}
+
 export const reservasiRepository = {
   async getReservationSettings(): Promise<{
     jam_buka: string;
@@ -80,18 +191,26 @@ export const reservasiRepository = {
     batas_submit_menu_hari: number;
     whatsapp_admin: string;
   }> {
-    const pool = await getPool();
-    const result = await pool.request().query<{ setting_key: string; setting_value: string }>(`
-      SELECT setting_key, setting_value
-      FROM dbo.system_settings
-      WHERE setting_key IN (
-        N'jam_buka', N'jam_tutup', N'durasi_slot_jam',
-        N'batas_waktu_dp_menit', N'batas_submit_menu_hari', N'whatsapp_admin'
-      )
-    `);
+    const db = await getDb();
+    const rows = await db
+      .select({
+        setting_key: systemSettings.setting_key,
+        setting_value: systemSettings.setting_value,
+      })
+      .from(systemSettings)
+      .where(
+        inArray(systemSettings.setting_key, [
+          'jam_buka',
+          'jam_tutup',
+          'durasi_slot_jam',
+          'batas_waktu_dp_menit',
+          'batas_submit_menu_hari',
+          'whatsapp_admin',
+        ])
+      );
 
     const map: Record<string, string> = {};
-    for (const r of result.recordset) {
+    for (const r of rows) {
       map[r.setting_key] = r.setting_value;
     }
 
@@ -110,7 +229,7 @@ export const reservasiRepository = {
   },
 
   /**
-   * E11 — Buat reservasi reguler secara atomik dengan penguncian blok (UPDLOCK, HOLDLOCK).
+   * E11 — Buat reservasi reguler secara atomik dengan isolasi SERIALIZABLE.
    */
   async createRegularReservation(
     params: {
@@ -127,151 +246,136 @@ export const reservasiRepository = {
     blocks: ReservasiBlokInfo[];
     nominalDp: number;
   }> {
-    const pool = await getPool();
-    const tx = new sql.Transaction(pool);
-    await tx.begin();
+    const db = await getDb();
 
-    try {
-      // 1. Kunci baris blok yang dipilih secara atomik
-      const lockReq = new sql.Request(tx);
-      const paramNames = params.blokIds.map((id, idx) => {
-        const key = `b${idx}`;
-        lockReq.input(key, sql.UniqueIdentifier, id);
-        return `@${key}`;
-      });
+    return db.transaction(
+      async (tx) => {
+        // 1. Kunci baris blok yang dipilih secara atomik
+        const lockedBlocks = await tx
+          .select({
+            blok_id: blokmeja.blok_id,
+            nama_blok: blokmeja.nama_blok,
+            kapasitas: blokmeja.kapasitas,
+            nominal_dp: blokmeja.nominal_dp,
+            deskripsi: blokmeja.deskripsi,
+          })
+          .from(blokmeja)
+          .where(and(inArray(blokmeja.blok_id, params.blokIds), eq(blokmeja.is_active, true)));
 
-      const blocksResult = await lockReq.query<ReservasiBlokInfo>(`
-        SELECT blok_id, nama_blok, kapasitas, nominal_dp, deskripsi
-        FROM dbo.blokmeja WITH (UPDLOCK, HOLDLOCK)
-        WHERE blok_id IN (${paramNames.join(', ')})
-          AND is_active = 1
-      `);
+        if (lockedBlocks.length !== params.blokIds.length) {
+          throw new ServiceError(
+            404,
+            'ERR-DATA-01',
+            'Salah satu blok yang dipilih tidak ditemukan atau tidak aktif.'
+          );
+        }
 
-      const lockedBlocks = blocksResult.recordset;
-      if (lockedBlocks.length !== params.blokIds.length) {
-        throw new ServiceError(
-          404,
-          'ERR-DATA-01',
-          'Salah satu blok yang dipilih tidak ditemukan atau tidak aktif.'
-        );
-      }
+        // 2. Validasi total kapasitas blok
+        const totalKapasitas = lockedBlocks.reduce((sum, b) => sum + b.kapasitas, 0);
+        if (params.jumlahTamu > totalKapasitas) {
+          throw new ServiceError(
+            422,
+            'ERR-VAL-02',
+            `Jumlah tamu (${params.jumlahTamu}) melebihi total kapasitas blok terpilih (${totalKapasitas}).`,
+            'jumlah_tamu'
+          );
+        }
 
-      // 2. Validasi total kapasitas blok
-      const totalKapasitas = lockedBlocks.reduce((sum, b) => sum + b.kapasitas, 0);
-      if (params.jumlahTamu > totalKapasitas) {
-        throw new ServiceError(
-          422,
-          'ERR-VAL-02',
-          `Jumlah tamu (${params.jumlahTamu}) melebihi total kapasitas blok terpilih (${totalKapasitas}).`,
-          'jumlah_tamu'
-        );
-      }
+        // 3. Cek ulang bentrok jadwal secara atomik pada slot [jadwalReservasi, jadwalSelesai)
+        const conflictResult = await tx
+          .select({ cnt: count() })
+          .from(reservasiBlok)
+          .innerJoin(reservasi, eq(reservasi.reservasi_id, reservasiBlok.reservasi_id))
+          .where(
+            and(
+              inArray(reservasiBlok.blok_id, params.blokIds),
+              inArray(reservasiBlok.status_penahanan, ['Ditahan', 'Terpakai']),
+              inArray(reservasi.status_reservasi, [
+                'MenungguPembayaran',
+                'MenungguVerifikasi',
+                'Terkonfirmasi',
+              ]),
+              or(
+                ne(reservasi.status_reservasi, 'MenungguPembayaran'),
+                gt(reservasi.batas_penahanan, sql`SYSDATETIMEOFFSET()`)
+              ),
+              lt(reservasi.jadwal_reservasi, params.jadwalSelesai),
+              gt(reservasi.jadwal_selesai, params.jadwalReservasi)
+            )
+          );
 
-      // 3. Cek ulang bentrok jadwal secara atomik pada slot [jadwalReservasi, jadwalSelesai)
-      const conflictReq = new sql.Request(tx);
-      conflictReq.input('jadwal_mulai', sql.DateTimeOffset(0), params.jadwalReservasi);
-      conflictReq.input('jadwal_selesai', sql.DateTimeOffset(0), params.jadwalSelesai);
-      const conflictParams = params.blokIds.map((id, idx) => {
-        const key = `cb${idx}`;
-        conflictReq.input(key, sql.UniqueIdentifier, id);
-        return `@${key}`;
-      });
+        if (Number(conflictResult[0]?.cnt ?? 0) > 0) {
+          throw new ServiceError(
+            409,
+            'ERR-RES-02',
+            'Blok baru saja dipesan, silakan pilih blok lain.'
+          );
+        }
 
-      const conflictResult = await conflictReq.query<{ cnt: number }>(`
-        SELECT COUNT(*) AS cnt
-        FROM dbo.reservasi_blok rb
-        INNER JOIN dbo.reservasi r ON r.reservasi_id = rb.reservasi_id
-        WHERE rb.blok_id IN (${conflictParams.join(', ')})
-          AND rb.status_penahanan IN (N'Ditahan', N'Terpakai')
-          AND r.status_reservasi IN (N'MenungguPembayaran', N'MenungguVerifikasi', N'Terkonfirmasi')
-          AND (r.status_reservasi <> N'MenungguPembayaran' OR r.batas_penahanan > SYSDATETIMEOFFSET())
-          AND r.jadwal_reservasi < @jadwal_selesai
-          AND r.jadwal_selesai > @jadwal_mulai
-      `);
+        // 4. Insert reservasi baru
+        const resInserted = await tx
+          .insert(reservasi)
+          .output()
+          .values({
+            user_id: params.userId,
+            jadwal_reservasi: params.jadwalReservasi,
+            jadwal_selesai: params.jadwalSelesai,
+            jenis_layanan: 'Reguler',
+            jenis_acara: 'Basic',
+            status_reservasi: 'MenungguPembayaran',
+            jumlah_tamu: params.jumlahTamu,
+            batas_penahanan: params.batasPenahanan,
+          });
 
-      if ((conflictResult.recordset[0]?.cnt ?? 0) > 0) {
-        throw new ServiceError(
-          409,
-          'ERR-RES-02',
-          'Blok baru saja dipesan, silakan pilih blok lain.'
-        );
-      }
+        const newReservasi = resInserted[0];
 
-      // 4. Insert reservasi baru
-      const insertResReq = new sql.Request(tx);
-      insertResReq.input('user_id', sql.UniqueIdentifier, params.userId);
-      insertResReq.input('jadwal_reservasi', sql.DateTimeOffset(0), params.jadwalReservasi);
-      insertResReq.input('jadwal_selesai', sql.DateTimeOffset(0), params.jadwalSelesai);
-      insertResReq.input('jumlah_tamu', sql.Int, params.jumlahTamu);
-      insertResReq.input('batas_penahanan', sql.DateTimeOffset(0), params.batasPenahanan);
+        // 5. Insert reservasi_blok & update status_ketersediaan blokmeja
+        for (const block of lockedBlocks) {
+          await tx.insert(reservasiBlok).values({
+            reservasi_id: newReservasi.reservasi_id,
+            blok_id: block.blok_id,
+            status_penahanan: 'Ditahan',
+          });
 
-      const resInserted = await insertResReq.query<ReservasiRow>(`
-        INSERT INTO dbo.reservasi (
-          user_id, jadwal_reservasi, jadwal_selesai, jenis_layanan,
-          jenis_acara, status_reservasi, jumlah_tamu, batas_penahanan
-        )
-        OUTPUT INSERTED.*
-        VALUES (
-          @user_id, @jadwal_reservasi, @jadwal_selesai, N'Reguler',
-          N'Basic', N'MenungguPembayaran', @jumlah_tamu, @batas_penahanan
-        )
-      `);
+          await tx
+            .update(blokmeja)
+            .set({
+              status_ketersediaan: 'Waiting',
+              updated_at: sql`SYSDATETIMEOFFSET()`,
+            })
+            .where(eq(blokmeja.blok_id, block.blok_id));
+        }
 
-      const newReservasi = resInserted.recordset[0];
+        // 6. Catat riwayat status awal
+        await tx.insert(reservasiStatusHistory).values({
+          reservasi_id: newReservasi.reservasi_id,
+          status_lama: null,
+          status_baru: 'MenungguPembayaran',
+          diubah_oleh: params.userId,
+        });
 
-      // 5. Insert reservasi_blok & update status_ketersediaan blokmeja
-      for (const block of lockedBlocks) {
-        const rbReq = new sql.Request(tx);
-        rbReq.input('reservasi_id', sql.UniqueIdentifier, newReservasi.reservasi_id);
-        rbReq.input('blok_id', sql.UniqueIdentifier, block.blok_id);
-        await rbReq.query(`
-          INSERT INTO dbo.reservasi_blok (reservasi_id, blok_id, status_penahanan)
-          VALUES (@reservasi_id, @blok_id, N'Ditahan')
-        `);
+        // 7. Catat audit log
+        await insertAuditLogInTx(tx, {
+          actor,
+          actionType: 'INSERT',
+          resourceType: 'reservasi',
+          resourceId: newReservasi.reservasi_id,
+          oldValues: null,
+          newValues: {
+            ...newReservasi,
+            blok_ids: params.blokIds,
+          },
+        });
 
-        const updBlockReq = new sql.Request(tx);
-        updBlockReq.input('blok_id', sql.UniqueIdentifier, block.blok_id);
-        await updBlockReq.query(`
-          UPDATE dbo.blokmeja
-          SET status_ketersediaan = N'Waiting', updated_at = SYSDATETIMEOFFSET()
-          WHERE blok_id = @blok_id
-        `);
-      }
-
-      // 6. Catat riwayat status awal
-      const histReq = new sql.Request(tx);
-      histReq.input('reservasi_id', sql.UniqueIdentifier, newReservasi.reservasi_id);
-      histReq.input('diubah_oleh', sql.UniqueIdentifier, params.userId);
-      await histReq.query(`
-        INSERT INTO dbo.reservasi_status_history (reservasi_id, status_lama, status_baru, diubah_oleh)
-        VALUES (@reservasi_id, NULL, N'MenungguPembayaran', @diubah_oleh)
-      `);
-
-      // 7. Catat audit log
-      await insertAuditLogInTx(tx, {
-        actor,
-        actionType: 'INSERT',
-        resourceType: 'reservasi',
-        resourceId: newReservasi.reservasi_id,
-        oldValues: null,
-        newValues: {
-          ...newReservasi,
-          blok_ids: params.blokIds,
-        },
-      });
-
-      await tx.commit();
-
-      const nominalDp = lockedBlocks.reduce((sum, b) => sum + Number(b.nominal_dp), 0);
-      return {
-        reservasi: newReservasi,
-        blocks: lockedBlocks,
-        nominalDp,
-      };
-    } catch (error) {
-      await tx.rollback();
-      throw error;
-    }
+        const nominalDp = lockedBlocks.reduce((sum, b) => sum + Number(b.nominal_dp), 0);
+        return {
+          reservasi: newReservasi,
+          blocks: lockedBlocks,
+          nominalDp,
+        };
+      },
+      { isolationLevel: 'serializable' }
+    );
   },
 
   /**
@@ -283,63 +387,40 @@ export const reservasiRepository = {
     offset: number;
     perPage: number;
   }): Promise<{ rows: ReservasiListRow[]; total: number }> {
-    const pool = await getPool();
-    const conditions: string[] = ['r.user_id = @user_id'];
-    const countReq = pool.request();
-    const dataReq = pool.request();
-
-    countReq.input('user_id', sql.UniqueIdentifier, filter.userId);
-    dataReq.input('user_id', sql.UniqueIdentifier, filter.userId);
+    const db = await getDb();
+    const conditions: SQL[] = [eq(reservasi.user_id, filter.userId)];
 
     if (filter.status) {
-      conditions.push('LOWER(r.status_reservasi) = LOWER(@status)');
-      countReq.input('status', sql.NVarChar(25), filter.status);
-      dataReq.input('status', sql.NVarChar(25), filter.status);
+      conditions.push(sql`LOWER(${reservasi.status_reservasi}) = LOWER(${filter.status})`);
     }
 
-    const whereClause = `WHERE ${conditions.join(' AND ')}`;
+    const whereCond = and(...conditions);
 
-    const countResult = await countReq.query<{ total: number }>(`
-      SELECT COUNT(*) AS total FROM dbo.reservasi r ${whereClause}
-    `);
-    const total = countResult.recordset[0]?.total ?? 0;
+    const countRes = await db.select({ total: count() }).from(reservasi).where(whereCond);
+    const total = Number(countRes[0]?.total ?? 0);
 
-    dataReq.input('offset', sql.Int, filter.offset);
-    dataReq.input('perPage', sql.Int, filter.perPage);
+    const baseRows = await db
+      .select()
+      .from(reservasi)
+      .where(whereCond)
+      .orderBy(desc(reservasi.created_at))
+      .offset(filter.offset)
+      .fetch(filter.perPage);
 
-    const dataResult = await dataReq.query<ReservasiListRow>(`
-      SELECT
-        r.*,
-        (
-          SELECT STRING_AGG(b.nama_blok, N', ')
-          FROM dbo.reservasi_blok rb
-          INNER JOIN dbo.blokmeja b ON b.blok_id = rb.blok_id
-          WHERE rb.reservasi_id = r.reservasi_id
-        ) AS blok_list,
-        (
-          SELECT TOP 1 p.status
-          FROM dbo.pembayaran p
-          WHERE p.reservasi_id = r.reservasi_id AND p.jenis_pembayaran = N'DP'
-          ORDER BY p.created_at DESC
-        ) AS status_dp,
-        (
-          SELECT TOP 1 p.status
-          FROM dbo.pembayaran p
-          WHERE p.reservasi_id = r.reservasi_id AND p.jenis_pembayaran = N'Pelunasan'
-          ORDER BY p.created_at DESC
-        ) AS status_pelunasan,
-        CASE
-          WHEN EXISTS (SELECT 1 FROM dbo.ulasan u WHERE u.reservasi_id = r.reservasi_id)
-          THEN CAST(1 AS BIT)
-          ELSE CAST(0 AS BIT)
-        END AS has_review
-      FROM dbo.reservasi r
-      ${whereClause}
-      ORDER BY r.created_at DESC
-      OFFSET @offset ROWS FETCH NEXT @perPage ROWS ONLY
-    `);
+    const enriched = await enrichReservationList(
+      db,
+      baseRows.map((r) => r.reservasi_id)
+    );
 
-    return { rows: dataResult.recordset, total };
+    const rows: ReservasiListRow[] = baseRows.map((r) => ({
+      ...r,
+      blok_list: enriched.blokListMap.get(r.reservasi_id) ?? null,
+      status_dp: enriched.statusDpMap.get(r.reservasi_id) ?? null,
+      status_pelunasan: enriched.statusPelunasanMap.get(r.reservasi_id) ?? null,
+      has_review: enriched.reviewSet.has(r.reservasi_id),
+    }));
+
+    return { rows, total };
   },
 
   /**
@@ -353,95 +434,120 @@ export const reservasiRepository = {
     history: ReservasiHistoryInfo[];
     review: { rating: number; komentar: string | null; created_at: Date } | null;
   } | null> {
-    const pool = await getPool();
+    const db = await getDb();
 
-    const resReq = pool.request();
-    resReq.input('reservasi_id', sql.UniqueIdentifier, reservasiId);
-    const resResult = await resReq.query<ReservasiRow>(`
-      SELECT
-        r.*,
-        u.full_name AS nama_pemesan,
-        u.phone_number AS no_whatsapp,
-        u.email AS email_pemesan
-      FROM dbo.reservasi r
-      INNER JOIN dbo.users u ON u.user_id = r.user_id
-      WHERE r.reservasi_id = @reservasi_id
-    `);
+    const resRows = await db
+      .select({
+        reservasi_id: reservasi.reservasi_id,
+        user_id: reservasi.user_id,
+        dibuat_oleh: reservasi.dibuat_oleh,
+        jadwal_reservasi: reservasi.jadwal_reservasi,
+        jadwal_selesai: reservasi.jadwal_selesai,
+        jenis_layanan: reservasi.jenis_layanan,
+        jenis_acara: reservasi.jenis_acara,
+        status_reservasi: reservasi.status_reservasi,
+        jumlah_tamu: reservasi.jumlah_tamu,
+        batas_penahanan: reservasi.batas_penahanan,
+        created_at: reservasi.created_at,
+        updated_at: reservasi.updated_at,
+        nama_pemesan: users.full_name,
+        no_whatsapp: users.phone_number,
+        email_pemesan: users.email,
+      })
+      .from(reservasi)
+      .innerJoin(users, eq(users.user_id, reservasi.user_id))
+      .where(eq(reservasi.reservasi_id, reservasiId));
 
-    const reservasi = resResult.recordset[0];
-    if (!reservasi) return null;
+    const resRow = resRows[0];
+    if (!resRow) return null;
 
-    const blokReq = pool.request();
-    blokReq.input('reservasi_id', sql.UniqueIdentifier, reservasiId);
-    const blokResult = await blokReq.query<ReservasiBlokInfo>(`
-      SELECT
-        b.blok_id, b.nama_blok, b.kapasitas, b.nominal_dp, b.deskripsi,
-        rb.status_penahanan
-      FROM dbo.reservasi_blok rb
-      INNER JOIN dbo.blokmeja b ON b.blok_id = rb.blok_id
-      WHERE rb.reservasi_id = @reservasi_id
-      ORDER BY b.nama_blok ASC
-    `);
+    const [blocks, payments, rawOrders, history, revRows] = await Promise.all([
+      db
+        .select({
+          blok_id: blokmeja.blok_id,
+          nama_blok: blokmeja.nama_blok,
+          kapasitas: blokmeja.kapasitas,
+          nominal_dp: blokmeja.nominal_dp,
+          deskripsi: blokmeja.deskripsi,
+          status_penahanan: reservasiBlok.status_penahanan,
+        })
+        .from(reservasiBlok)
+        .innerJoin(blokmeja, eq(blokmeja.blok_id, reservasiBlok.blok_id))
+        .where(eq(reservasiBlok.reservasi_id, reservasiId))
+        .orderBy(asc(blokmeja.nama_blok)),
+      db
+        .select({
+          payment_id: pembayaran.payment_id,
+          jenis_pembayaran: pembayaran.jenis_pembayaran,
+          metode_pembayaran: pembayaran.metode_pembayaran,
+          bank: pembayaran.bank,
+          nominal: pembayaran.nominal,
+          kode_va: pembayaran.kode_va,
+          status: pembayaran.status,
+          waktu_kadaluarsa: pembayaran.waktu_kadaluarsa,
+          paid_at: pembayaran.paid_at,
+        })
+        .from(pembayaran)
+        .where(eq(pembayaran.reservasi_id, reservasiId))
+        .orderBy(desc(pembayaran.created_at)),
+      db
+        .select({
+          order_detail_id: detailPesanan.order_detail_id,
+          menu_id: detailPesanan.menu_id,
+          menu_nama: menus.nama_menu,
+          nama_menu_request: detailPesanan.nama_menu_request,
+          catatan_request: detailPesanan.catatan_request,
+          jumlah_porsi: detailPesanan.jumlah_porsi,
+          harga_satuan: detailPesanan.harga_satuan,
+          subtotal: detailPesanan.subtotal,
+          status_item: detailPesanan.status_item,
+          catatan_admin: detailPesanan.catatan_admin,
+        })
+        .from(detailPesanan)
+        .leftJoin(menus, eq(menus.menu_id, detailPesanan.menu_id))
+        .where(eq(detailPesanan.reservasi_id, reservasiId))
+        .orderBy(asc(detailPesanan.created_at)),
+      db
+        .select({
+          history_id: reservasiStatusHistory.history_id,
+          status_lama: reservasiStatusHistory.status_lama,
+          status_baru: reservasiStatusHistory.status_baru,
+          diubah_oleh: reservasiStatusHistory.diubah_oleh,
+          created_at: reservasiStatusHistory.created_at,
+        })
+        .from(reservasiStatusHistory)
+        .where(eq(reservasiStatusHistory.reservasi_id, reservasiId))
+        .orderBy(asc(reservasiStatusHistory.created_at)),
+      db
+        .select({
+          rating: ulasan.rating,
+          komentar: ulasan.komentar,
+          created_at: ulasan.created_at,
+        })
+        .from(ulasan)
+        .where(eq(ulasan.reservasi_id, reservasiId)),
+    ]);
 
-    const payReq = pool.request();
-    payReq.input('reservasi_id', sql.UniqueIdentifier, reservasiId);
-    const payResult = await payReq.query<ReservasiPaymentInfo>(`
-      SELECT
-        payment_id, jenis_pembayaran, metode_pembayaran, bank,
-        nominal, kode_va, status, waktu_kadaluarsa, paid_at
-      FROM dbo.pembayaran
-      WHERE reservasi_id = @reservasi_id
-      ORDER BY created_at DESC
-    `);
-
-    const orderReq = pool.request();
-    orderReq.input('reservasi_id', sql.UniqueIdentifier, reservasiId);
-    const orderResult = await orderReq.query<ReservasiOrderInfo>(`
-      SELECT
-        dp.order_detail_id,
-        dp.menu_id,
-        COALESCE(m.nama_menu, dp.nama_menu_request) AS nama_menu,
-        dp.nama_menu_request,
-        dp.catatan_request,
-        dp.jumlah_porsi,
-        dp.harga_satuan,
-        dp.subtotal,
-        dp.status_item,
-        dp.catatan_admin
-      FROM dbo.detail_pesanan dp
-      LEFT JOIN dbo.menus m ON m.menu_id = dp.menu_id
-      WHERE dp.reservasi_id = @reservasi_id
-      ORDER BY dp.created_at ASC
-    `);
-
-    const histReq = pool.request();
-    histReq.input('reservasi_id', sql.UniqueIdentifier, reservasiId);
-    const histResult = await histReq.query<ReservasiHistoryInfo>(`
-      SELECT history_id, status_lama, status_baru, diubah_oleh, created_at
-      FROM dbo.reservasi_status_history
-      WHERE reservasi_id = @reservasi_id
-      ORDER BY created_at ASC
-    `);
-
-    const revReq = pool.request();
-    revReq.input('reservasi_id', sql.UniqueIdentifier, reservasiId);
-    const revResult = await revReq.query<{
-      rating: number;
-      komentar: string | null;
-      created_at: Date;
-    }>(`
-      SELECT rating, komentar, created_at
-      FROM dbo.ulasan
-      WHERE reservasi_id = @reservasi_id
-    `);
+    const orders: ReservasiOrderInfo[] = rawOrders.map((o) => ({
+      order_detail_id: o.order_detail_id,
+      menu_id: o.menu_id,
+      nama_menu: o.menu_nama ?? o.nama_menu_request ?? '',
+      nama_menu_request: o.nama_menu_request,
+      catatan_request: o.catatan_request,
+      jumlah_porsi: o.jumlah_porsi,
+      harga_satuan: o.harga_satuan,
+      subtotal: o.subtotal,
+      status_item: o.status_item,
+      catatan_admin: o.catatan_admin,
+    }));
 
     return {
-      reservasi,
-      blocks: blokResult.recordset,
-      payments: payResult.recordset,
-      orders: orderResult.recordset,
-      history: histResult.recordset,
-      review: revResult.recordset[0] ?? null,
+      reservasi: resRow,
+      blocks,
+      payments,
+      orders,
+      history,
+      review: revRows[0] ?? null,
     };
   },
 
@@ -465,105 +571,80 @@ export const reservasiRepository = {
     >;
     total: number;
   }> {
-    const pool = await getPool();
-    const conditions: string[] = [];
-    const countReq = pool.request();
-    const dataReq = pool.request();
-
-    if (filter.mode === 'active') {
-      conditions.push(
-        "r.status_reservasi IN (N'MenungguPembayaran', N'MenungguVerifikasi', N'Terkonfirmasi')"
-      );
-    } else {
-      conditions.push(
-        "r.status_reservasi IN (N'Selesai', N'Dibatalkan', N'Ditolak', N'Kadaluarsa')"
-      );
-    }
+    const db = await getDb();
+    const conditions: SQL[] = [
+      inArray(
+        reservasi.status_reservasi,
+        filter.mode === 'active'
+          ? ['MenungguPembayaran', 'MenungguVerifikasi', 'Terkonfirmasi']
+          : ['Selesai', 'Dibatalkan', 'Ditolak', 'Kadaluarsa']
+      ),
+    ];
 
     if (filter.tanggal) {
-      conditions.push('CAST(r.jadwal_reservasi AS DATE) = @tanggal');
-      countReq.input('tanggal', sql.Date, filter.tanggal);
-      dataReq.input('tanggal', sql.Date, filter.tanggal);
+      conditions.push(
+        sql`CAST(${reservasi.jadwal_reservasi} AS DATE) = CAST(${filter.tanggal} AS DATE)`
+      );
     }
-
     if (filter.namaPelanggan) {
-      conditions.push('u.full_name LIKE @nama_pelanggan');
-      const pattern = `%${filter.namaPelanggan}%`;
-      countReq.input('nama_pelanggan', sql.NVarChar(105), pattern);
-      dataReq.input('nama_pelanggan', sql.NVarChar(105), pattern);
+      conditions.push(like(users.full_name, `%${filter.namaPelanggan}%`));
     }
-
     if (filter.status) {
-      conditions.push('LOWER(r.status_reservasi) = LOWER(@status)');
-      countReq.input('status', sql.NVarChar(25), filter.status);
-      dataReq.input('status', sql.NVarChar(25), filter.status);
+      conditions.push(sql`LOWER(${reservasi.status_reservasi}) = LOWER(${filter.status})`);
     }
 
-    const whereClause = `WHERE ${conditions.join(' AND ')}`;
-    const orderClause =
-      filter.mode === 'active'
-        ? 'ORDER BY r.jadwal_reservasi ASC'
-        : 'ORDER BY r.jadwal_reservasi DESC';
+    const whereCond = and(...conditions);
 
-    const countRes = await countReq.query<{ total: number }>(`
-      SELECT COUNT(*) AS total
-      FROM dbo.reservasi r
-      INNER JOIN dbo.users u ON u.user_id = r.user_id
-      ${whereClause}
-    `);
-    const total = countRes.recordset[0]?.total ?? 0;
+    const countRes = await db
+      .select({ total: count() })
+      .from(reservasi)
+      .innerJoin(users, eq(users.user_id, reservasi.user_id))
+      .where(whereCond);
+    const total = Number(countRes[0]?.total ?? 0);
 
-    dataReq.input('offset', sql.Int, filter.offset);
-    dataReq.input('perPage', sql.Int, filter.perPage);
+    const baseRows = await db
+      .select({
+        reservasi_id: reservasi.reservasi_id,
+        user_id: reservasi.user_id,
+        dibuat_oleh: reservasi.dibuat_oleh,
+        jadwal_reservasi: reservasi.jadwal_reservasi,
+        jadwal_selesai: reservasi.jadwal_selesai,
+        jenis_layanan: reservasi.jenis_layanan,
+        jenis_acara: reservasi.jenis_acara,
+        status_reservasi: reservasi.status_reservasi,
+        jumlah_tamu: reservasi.jumlah_tamu,
+        batas_penahanan: reservasi.batas_penahanan,
+        created_at: reservasi.created_at,
+        updated_at: reservasi.updated_at,
+        nama_customer: users.full_name,
+        no_whatsapp: users.phone_number,
+      })
+      .from(reservasi)
+      .innerJoin(users, eq(users.user_id, reservasi.user_id))
+      .where(whereCond)
+      .orderBy(
+        filter.mode === 'active'
+          ? asc(reservasi.jadwal_reservasi)
+          : desc(reservasi.jadwal_reservasi)
+      )
+      .offset(filter.offset)
+      .fetch(filter.perPage);
 
-    const dataRes = await dataReq.query<
-      ReservasiListRow & {
-        nama_customer: string;
-        no_whatsapp: string;
-        nominal_dp: number;
-      }
-    >(`
-      SELECT
-        r.*,
-        u.full_name AS nama_customer,
-        u.phone_number AS no_whatsapp,
-        (
-          SELECT STRING_AGG(b.nama_blok, N', ')
-          FROM dbo.reservasi_blok rb
-          INNER JOIN dbo.blokmeja b ON b.blok_id = rb.blok_id
-          WHERE rb.reservasi_id = r.reservasi_id
-        ) AS blok_list,
-        ISNULL((
-          SELECT SUM(b.nominal_dp)
-          FROM dbo.reservasi_blok rb
-          INNER JOIN dbo.blokmeja b ON b.blok_id = rb.blok_id
-          WHERE rb.reservasi_id = r.reservasi_id
-        ), 0) AS nominal_dp,
-        (
-          SELECT TOP 1 p.status
-          FROM dbo.pembayaran p
-          WHERE p.reservasi_id = r.reservasi_id AND p.jenis_pembayaran = N'DP'
-          ORDER BY p.created_at DESC
-        ) AS status_dp,
-        (
-          SELECT TOP 1 p.status
-          FROM dbo.pembayaran p
-          WHERE p.reservasi_id = r.reservasi_id AND p.jenis_pembayaran = N'Pelunasan'
-          ORDER BY p.created_at DESC
-        ) AS status_pelunasan,
-        CASE
-          WHEN EXISTS (SELECT 1 FROM dbo.ulasan ul WHERE ul.reservasi_id = r.reservasi_id)
-          THEN CAST(1 AS BIT)
-          ELSE CAST(0 AS BIT)
-        END AS has_review
-      FROM dbo.reservasi r
-      INNER JOIN dbo.users u ON u.user_id = r.user_id
-      ${whereClause}
-      ${orderClause}
-      OFFSET @offset ROWS FETCH NEXT @perPage ROWS ONLY
-    `);
+    const enriched = await enrichReservationList(
+      db,
+      baseRows.map((r) => r.reservasi_id)
+    );
 
-    return { rows: dataRes.recordset, total };
+    const rows = baseRows.map((r) => ({
+      ...r,
+      blok_list: enriched.blokListMap.get(r.reservasi_id) ?? null,
+      nominal_dp: enriched.nominalDpMap.get(r.reservasi_id) ?? 0,
+      status_dp: enriched.statusDpMap.get(r.reservasi_id) ?? null,
+      status_pelunasan: enriched.statusPelunasanMap.get(r.reservasi_id) ?? null,
+      has_review: enriched.reviewSet.has(r.reservasi_id),
+    }));
+
+    return { rows, total };
   },
 
   /**
@@ -592,282 +673,248 @@ export const reservasiRepository = {
     },
     actor: AuditActor
   ): Promise<{ reservasi: ReservasiRow; blocks: ReservasiBlokInfo[] }> {
-    const pool = await getPool();
-    const tx = new sql.Transaction(pool);
-    await tx.begin();
+    const db = await getDb();
 
-    try {
-      // 1. Kunci blok yang dipilih
-      const lockReq = new sql.Request(tx);
-      const paramNames = params.blokIds.map((id, idx) => {
-        const key = `sb${idx}`;
-        lockReq.input(key, sql.UniqueIdentifier, id);
-        return `@${key}`;
-      });
+    return db.transaction(
+      async (tx) => {
+        // 1. Kunci blok yang dipilih
+        const lockedBlocks = await tx
+          .select({
+            blok_id: blokmeja.blok_id,
+            nama_blok: blokmeja.nama_blok,
+            kapasitas: blokmeja.kapasitas,
+            nominal_dp: blokmeja.nominal_dp,
+            deskripsi: blokmeja.deskripsi,
+          })
+          .from(blokmeja)
+          .where(and(inArray(blokmeja.blok_id, params.blokIds), eq(blokmeja.is_active, true)));
 
-      const blocksResult = await lockReq.query<ReservasiBlokInfo>(`
-        SELECT blok_id, nama_blok, kapasitas, nominal_dp, deskripsi
-        FROM dbo.blokmeja WITH (UPDLOCK, HOLDLOCK)
-        WHERE blok_id IN (${paramNames.join(', ')})
-          AND is_active = 1
-      `);
-
-      const lockedBlocks = blocksResult.recordset;
-      if (lockedBlocks.length !== params.blokIds.length) {
-        throw new ServiceError(
-          404,
-          'ERR-DATA-01',
-          'Salah satu blok yang dipilih tidak ditemukan atau tidak aktif.'
-        );
-      }
-
-      const totalKapasitas = lockedBlocks.reduce((sum, b) => sum + b.kapasitas, 0);
-      if (params.jumlahTamu > totalKapasitas) {
-        throw new ServiceError(
-          422,
-          'ERR-VAL-02',
-          `Jumlah tamu (${params.jumlahTamu}) melebihi total kapasitas blok terpilih (${totalKapasitas}).`,
-          'jumlah_tamu'
-        );
-      }
-
-      // 2. Cek bentrok jadwal
-      const conflictReq = new sql.Request(tx);
-      conflictReq.input('jadwal_mulai', sql.DateTimeOffset(0), params.jadwalReservasi);
-      conflictReq.input('jadwal_selesai', sql.DateTimeOffset(0), params.jadwalSelesai);
-      const conflictParams = params.blokIds.map((id, idx) => {
-        const key = `scb${idx}`;
-        conflictReq.input(key, sql.UniqueIdentifier, id);
-        return `@${key}`;
-      });
-
-      const conflictResult = await conflictReq.query<{ cnt: number }>(`
-        SELECT COUNT(*) AS cnt
-        FROM dbo.reservasi_blok rb
-        INNER JOIN dbo.reservasi r ON r.reservasi_id = rb.reservasi_id
-        WHERE rb.blok_id IN (${conflictParams.join(', ')})
-          AND rb.status_penahanan IN (N'Ditahan', N'Terpakai')
-          AND r.status_reservasi IN (N'MenungguPembayaran', N'MenungguVerifikasi', N'Terkonfirmasi')
-          AND (r.status_reservasi <> N'MenungguPembayaran' OR r.batas_penahanan > SYSDATETIMEOFFSET())
-          AND r.jadwal_reservasi < @jadwal_selesai
-          AND r.jadwal_selesai > @jadwal_mulai
-      `);
-
-      if ((conflictResult.recordset[0]?.cnt ?? 0) > 0) {
-        throw new ServiceError(
-          409,
-          'ERR-RES-02',
-          'Blok tidak tersedia pada jadwal tersebut.'
-        );
-      }
-
-      // 3. Cari atau buat akun Customer berdasarkan WA / Email
-      const userFindReq = new sql.Request(tx);
-      userFindReq.input('phone', sql.NVarChar(20), params.nomorWhatsapp);
-      let userQuery = `SELECT TOP 1 user_id FROM dbo.users WHERE phone_number = @phone`;
-      if (params.emailPemesan) {
-        userFindReq.input('email', sql.NVarChar(150), params.emailPemesan.toLowerCase());
-        userQuery += ` OR LOWER(email) = @email`;
-      }
-      const existingUserRes = await userFindReq.query<{ user_id: string }>(userQuery);
-
-      let customerId = existingUserRes.recordset[0]?.user_id;
-      if (!customerId) {
-        const roleReq = new sql.Request(tx);
-        const roleRes = await roleReq.query<{ role_id: number }>(`
-          SELECT role_id FROM dbo.roles WHERE LOWER(role_name) = N'customer'
-        `);
-        const customerRoleId = roleRes.recordset[0]?.role_id;
-        if (!customerRoleId) {
-          throw new Error('Role Customer tidak ditemukan.');
+        if (lockedBlocks.length !== params.blokIds.length) {
+          throw new ServiceError(
+            404,
+            'ERR-DATA-01',
+            'Salah satu blok yang dipilih tidak ditemukan atau tidak aktif.'
+          );
         }
 
-        const placeholderEmail =
-          params.emailPemesan?.toLowerCase() ||
-          `khusus-${crypto.randomUUID().slice(0, 8)}@guest.mazaya.local`;
-        const randomHash = await bcrypt.hash(crypto.randomBytes(16).toString('hex'), 12);
+        const totalKapasitas = lockedBlocks.reduce((sum, b) => sum + b.kapasitas, 0);
+        if (params.jumlahTamu > totalKapasitas) {
+          throw new ServiceError(
+            422,
+            'ERR-VAL-02',
+            `Jumlah tamu (${params.jumlahTamu}) melebihi total kapasitas blok terpilih (${totalKapasitas}).`,
+            'jumlah_tamu'
+          );
+        }
 
-        const insUserReq = new sql.Request(tx);
-        insUserReq.input('role_id', sql.Int, customerRoleId);
-        insUserReq.input('full_name', sql.NVarChar(100), params.namaPemesan);
-        insUserReq.input('email', sql.NVarChar(150), placeholderEmail);
-        insUserReq.input('phone_number', sql.NVarChar(20), params.nomorWhatsapp);
-        insUserReq.input('password_hash', sql.NVarChar(255), randomHash);
+        // 2. Cek bentrok jadwal
+        const conflictResult = await tx
+          .select({ cnt: count() })
+          .from(reservasiBlok)
+          .innerJoin(reservasi, eq(reservasi.reservasi_id, reservasiBlok.reservasi_id))
+          .where(
+            and(
+              inArray(reservasiBlok.blok_id, params.blokIds),
+              inArray(reservasiBlok.status_penahanan, ['Ditahan', 'Terpakai']),
+              inArray(reservasi.status_reservasi, [
+                'MenungguPembayaran',
+                'MenungguVerifikasi',
+                'Terkonfirmasi',
+              ]),
+              or(
+                ne(reservasi.status_reservasi, 'MenungguPembayaran'),
+                gt(reservasi.batas_penahanan, sql`SYSDATETIMEOFFSET()`)
+              ),
+              lt(reservasi.jadwal_reservasi, params.jadwalSelesai),
+              gt(reservasi.jadwal_selesai, params.jadwalReservasi)
+            )
+          );
 
-        const createdUser = await insUserReq.query<{ user_id: string }>(`
-          INSERT INTO dbo.users (role_id, full_name, email, phone_number, password_hash, is_active)
-          OUTPUT INSERTED.user_id
-          VALUES (@role_id, @full_name, @email, @phone_number, @password_hash, 1)
-        `);
-        customerId = createdUser.recordset[0].user_id;
-      }
+        if (Number(conflictResult[0]?.cnt ?? 0) > 0) {
+          throw new ServiceError(
+            409,
+            'ERR-RES-02',
+            'Blok tidak tersedia pada jadwal tersebut.'
+          );
+        }
 
-      // 4. Simpan reservasi khusus
-      const isConfirmed =
-        params.statusPembayaran === 'dp' || params.statusPembayaran === 'lunas';
-      const statusReservasi = isConfirmed ? 'Terkonfirmasi' : 'MenungguPembayaran';
+        // 3. Cari atau buat akun Customer berdasarkan WA / Email
+        const userCond = params.emailPemesan
+          ? or(
+              eq(users.phone_number, params.nomorWhatsapp),
+              sql`LOWER(${users.email}) = ${params.emailPemesan.toLowerCase()}`
+            )
+          : eq(users.phone_number, params.nomorWhatsapp);
 
-      const insResReq = new sql.Request(tx);
-      insResReq.input('user_id', sql.UniqueIdentifier, customerId);
-      insResReq.input('dibuat_oleh', sql.UniqueIdentifier, params.adminId);
-      insResReq.input('jadwal_reservasi', sql.DateTimeOffset(0), params.jadwalReservasi);
-      insResReq.input('jadwal_selesai', sql.DateTimeOffset(0), params.jadwalSelesai);
-      insResReq.input('jenis_acara', sql.NVarChar(100), params.jenisAcara);
-      insResReq.input('status_reservasi', sql.NVarChar(25), statusReservasi);
-      insResReq.input('jumlah_tamu', sql.Int, params.jumlahTamu);
-      insResReq.input(
-        'batas_penahanan',
-        sql.DateTimeOffset(0),
-        isConfirmed ? null : params.batasPenahanan
-      );
+        const existingUserRes = await tx
+          .select({ user_id: users.user_id })
+          .top(1)
+          .from(users)
+          .where(userCond);
 
-      const resInserted = await insResReq.query<ReservasiRow>(`
-        INSERT INTO dbo.reservasi (
-          user_id, dibuat_oleh, jadwal_reservasi, jadwal_selesai,
-          jenis_layanan, jenis_acara, status_reservasi, jumlah_tamu, batas_penahanan
-        )
-        OUTPUT INSERTED.*
-        VALUES (
-          @user_id, @dibuat_oleh, @jadwal_reservasi, @jadwal_selesai,
-          N'Khusus', @jenis_acara, @status_reservasi, @jumlah_tamu, @batas_penahanan
-        )
-      `);
-      const newReservasi = resInserted.recordset[0];
-
-      // 5. Simpan reservasi_blok & update blokmeja
-      const penahananStatus = isConfirmed ? 'Terpakai' : 'Ditahan';
-      const blokStatus = isConfirmed ? 'Terisi' : 'Waiting';
-
-      for (const block of lockedBlocks) {
-        const rbReq = new sql.Request(tx);
-        rbReq.input('reservasi_id', sql.UniqueIdentifier, newReservasi.reservasi_id);
-        rbReq.input('blok_id', sql.UniqueIdentifier, block.blok_id);
-        rbReq.input('status_penahanan', sql.NVarChar(10), penahananStatus);
-        await rbReq.query(`
-          INSERT INTO dbo.reservasi_blok (reservasi_id, blok_id, status_penahanan)
-          VALUES (@reservasi_id, @blok_id, @status_penahanan)
-        `);
-
-        const bmReq = new sql.Request(tx);
-        bmReq.input('blok_id', sql.UniqueIdentifier, block.blok_id);
-        bmReq.input('status', sql.NVarChar(15), blokStatus);
-        await bmReq.query(`
-          UPDATE dbo.blokmeja
-          SET status_ketersediaan = @status, updated_at = SYSDATETIMEOFFSET()
-          WHERE blok_id = @blok_id
-        `);
-      }
-
-      // 6. Simpan pesanan menu (bila diisi Admin)
-      let totalMenu = 0;
-      for (const item of params.pesananMenu) {
-        let hargaSatuan = item.harga_satuan ?? 0;
-        let menuId: string | null = null;
-        let namaMenuReq: string | null = null;
-
-        if (item.menu_id) {
-          const mReq = new sql.Request(tx);
-          mReq.input('menu_id', sql.UniqueIdentifier, item.menu_id);
-          const mRes = await mReq.query<{ menu_id: string; harga: number }>(`
-            SELECT menu_id, harga FROM dbo.menus WHERE menu_id = @menu_id AND is_active = 1
-          `);
-          const menuRow = mRes.recordset[0];
-          if (!menuRow) {
-            throw new ServiceError(404, 'ERR-DATA-01', `Menu (${item.menu_id}) tidak ditemukan.`);
+        let customerId = existingUserRes[0]?.user_id;
+        if (!customerId) {
+          const roleRes = await tx
+            .select({ role_id: roles.role_id })
+            .from(roles)
+            .where(sql`LOWER(${roles.role_name}) = 'customer'`);
+          const customerRoleId = roleRes[0]?.role_id;
+          if (!customerRoleId) {
+            throw new Error('Role Customer tidak ditemukan.');
           }
-          menuId = menuRow.menu_id;
-          hargaSatuan = item.harga_satuan ?? Number(menuRow.harga);
-        } else {
-          namaMenuReq = item.nama_menu || 'Menu Khusus';
+
+          const placeholderEmail =
+            params.emailPemesan?.toLowerCase() ||
+            `khusus-${crypto.randomUUID().slice(0, 8)}@guest.mazaya.local`;
+          const randomHash = await bcrypt.hash(crypto.randomBytes(16).toString('hex'), 12);
+
+          const createdUser = await tx
+            .insert(users)
+            .output({ user_id: users.user_id })
+            .values({
+              role_id: customerRoleId,
+              full_name: params.namaPemesan,
+              email: placeholderEmail,
+              phone_number: params.nomorWhatsapp,
+              password_hash: randomHash,
+              is_active: true,
+            });
+          customerId = createdUser[0].user_id;
         }
 
-        const subtotal = hargaSatuan * item.jumlah_porsi;
-        totalMenu += subtotal;
+        // 4. Simpan reservasi khusus
+        const isConfirmed =
+          params.statusPembayaran === 'dp' || params.statusPembayaran === 'lunas';
+        const statusReservasi = isConfirmed ? 'Terkonfirmasi' : 'MenungguPembayaran';
 
-        const odReq = new sql.Request(tx);
-        odReq.input('reservasi_id', sql.UniqueIdentifier, newReservasi.reservasi_id);
-        odReq.input('menu_id', sql.UniqueIdentifier, menuId);
-        odReq.input('decided_by', sql.UniqueIdentifier, menuId ? null : params.adminId);
-        odReq.input('nama_menu_request', sql.NVarChar(100), namaMenuReq);
-        odReq.input('catatan_request', sql.NVarChar(500), item.keterangan || null);
-        odReq.input('jumlah_porsi', sql.Int, item.jumlah_porsi);
-        odReq.input('harga_satuan', sql.Decimal(12, 2), hargaSatuan);
-        odReq.input('subtotal', sql.Decimal(12, 2), subtotal);
+        const resInserted = await tx
+          .insert(reservasi)
+          .output()
+          .values({
+            user_id: customerId,
+            dibuat_oleh: params.adminId,
+            jadwal_reservasi: params.jadwalReservasi,
+            jadwal_selesai: params.jadwalSelesai,
+            jenis_layanan: 'Khusus',
+            jenis_acara: params.jenisAcara,
+            status_reservasi: statusReservasi,
+            jumlah_tamu: params.jumlahTamu,
+            batas_penahanan: isConfirmed ? null : params.batasPenahanan,
+          });
+        const newReservasi = resInserted[0];
 
-        await odReq.query(`
-          INSERT INTO dbo.detail_pesanan (
-            reservasi_id, menu_id, decided_by, nama_menu_request, catatan_request,
-            jumlah_porsi, harga_satuan, subtotal, status_item
-          )
-          VALUES (
-            @reservasi_id, @menu_id, @decided_by, @nama_menu_request, @catatan_request,
-            @jumlah_porsi, @harga_satuan, @subtotal, N'Diterima'
-          )
-        `);
-      }
+        // 5. Simpan reservasi_blok & update blokmeja
+        const penahananStatus = isConfirmed ? 'Terpakai' : 'Ditahan';
+        const blokStatus = isConfirmed ? 'Terisi' : 'Waiting';
 
-      // 7. Jika status_pembayaran = dp atau lunas, catat pembayaran terkonfirmasi
-      const totalDp = lockedBlocks.reduce((sum, b) => sum + Number(b.nominal_dp), 0);
-      if (isConfirmed) {
-        const dpReq = new sql.Request(tx);
-        dpReq.input('reservasi_id', sql.UniqueIdentifier, newReservasi.reservasi_id);
-        dpReq.input('verified_by', sql.UniqueIdentifier, params.adminId);
-        dpReq.input('nominal', sql.Decimal(12, 2), totalDp);
-        await dpReq.query(`
-          INSERT INTO dbo.pembayaran (
-            reservasi_id, verified_by, jenis_pembayaran, metode_pembayaran,
-            nominal, status, waktu_kadaluarsa, paid_at, catatan_verifikasi
-          )
-          VALUES (
-            @reservasi_id, @verified_by, N'DP', N'ManualTransfer',
-            @nominal, N'Terkonfirmasi', SYSDATETIMEOFFSET(), SYSDATETIMEOFFSET(),
-            N'Dicatat langsung oleh Admin (Layanan Khusus)'
-          )
-        `);
-      }
+        for (const block of lockedBlocks) {
+          await tx.insert(reservasiBlok).values({
+            reservasi_id: newReservasi.reservasi_id,
+            blok_id: block.blok_id,
+            status_penahanan: penahananStatus,
+          });
 
-      if (params.statusPembayaran === 'lunas' && totalMenu > 0) {
-        const pelReq = new sql.Request(tx);
-        pelReq.input('reservasi_id', sql.UniqueIdentifier, newReservasi.reservasi_id);
-        pelReq.input('verified_by', sql.UniqueIdentifier, params.adminId);
-        pelReq.input('nominal', sql.Decimal(12, 2), totalMenu);
-        await pelReq.query(`
-          INSERT INTO dbo.pembayaran (
-            reservasi_id, verified_by, jenis_pembayaran, metode_pembayaran,
-            nominal, status, waktu_kadaluarsa, paid_at, catatan_verifikasi
-          )
-          VALUES (
-            @reservasi_id, @verified_by, N'Pelunasan', N'ManualTransfer',
-            @nominal, N'Terkonfirmasi', SYSDATETIMEOFFSET(), SYSDATETIMEOFFSET(),
-            N'Dicatat lunas oleh Admin (Layanan Khusus)'
-          )
-        `);
-      }
+          await tx
+            .update(blokmeja)
+            .set({
+              status_ketersediaan: blokStatus,
+              updated_at: sql`SYSDATETIMEOFFSET()`,
+            })
+            .where(eq(blokmeja.blok_id, block.blok_id));
+        }
 
-      // 8. Riwayat status & audit log
-      const histReq = new sql.Request(tx);
-      histReq.input('reservasi_id', sql.UniqueIdentifier, newReservasi.reservasi_id);
-      histReq.input('status_baru', sql.NVarChar(25), statusReservasi);
-      histReq.input('diubah_oleh', sql.UniqueIdentifier, params.adminId);
-      await histReq.query(`
-        INSERT INTO dbo.reservasi_status_history (reservasi_id, status_lama, status_baru, diubah_oleh)
-        VALUES (@reservasi_id, NULL, @status_baru, @diubah_oleh)
-      `);
+        // 6. Simpan pesanan menu (bila diisi Admin)
+        let totalMenu = 0;
+        for (const item of params.pesananMenu) {
+          let hargaSatuan = item.harga_satuan ?? 0;
+          let menuId: string | null = null;
+          let namaMenuReq: string | null = null;
 
-      await insertAuditLogInTx(tx, {
-        actor,
-        actionType: 'INSERT',
-        resourceType: 'reservasi',
-        resourceId: newReservasi.reservasi_id,
-        oldValues: null,
-        newValues: { ...newReservasi, blok_ids: params.blokIds },
-      });
+          if (item.menu_id) {
+            const mRes = await tx
+              .select({ menu_id: menus.menu_id, harga: menus.harga })
+              .from(menus)
+              .where(and(eq(menus.menu_id, item.menu_id), eq(menus.is_active, true)));
+            const menuRow = mRes[0];
+            if (!menuRow) {
+              throw new ServiceError(
+                404,
+                'ERR-DATA-01',
+                `Menu (${item.menu_id}) tidak ditemukan.`
+              );
+            }
+            menuId = menuRow.menu_id;
+            hargaSatuan = item.harga_satuan ?? Number(menuRow.harga);
+          } else {
+            namaMenuReq = item.nama_menu || 'Menu Khusus';
+          }
 
-      await tx.commit();
-      return { reservasi: newReservasi, blocks: lockedBlocks };
-    } catch (error) {
-      await tx.rollback();
-      throw error;
-    }
+          const subtotal = hargaSatuan * item.jumlah_porsi;
+          totalMenu += subtotal;
+
+          await tx.insert(detailPesanan).values({
+            reservasi_id: newReservasi.reservasi_id,
+            menu_id: menuId,
+            decided_by: menuId ? null : params.adminId,
+            nama_menu_request: namaMenuReq,
+            catatan_request: item.keterangan || null,
+            jumlah_porsi: item.jumlah_porsi,
+            harga_satuan: hargaSatuan,
+            subtotal,
+            status_item: 'Diterima',
+          });
+        }
+
+        // 7. Jika status_pembayaran = dp atau lunas, catat pembayaran terkonfirmasi
+        const totalDp = lockedBlocks.reduce((sum, b) => sum + Number(b.nominal_dp), 0);
+        if (isConfirmed) {
+          await tx.insert(pembayaran).values({
+            reservasi_id: newReservasi.reservasi_id,
+            verified_by: params.adminId,
+            jenis_pembayaran: 'DP',
+            metode_pembayaran: 'ManualTransfer',
+            nominal: totalDp,
+            status: 'Terkonfirmasi',
+            waktu_kadaluarsa: sql`SYSDATETIMEOFFSET()`,
+            paid_at: sql`SYSDATETIMEOFFSET()`,
+            catatan_verifikasi: 'Dicatat langsung oleh Admin (Layanan Khusus)',
+          });
+        }
+
+        if (params.statusPembayaran === 'lunas' && totalMenu > 0) {
+          await tx.insert(pembayaran).values({
+            reservasi_id: newReservasi.reservasi_id,
+            verified_by: params.adminId,
+            jenis_pembayaran: 'Pelunasan',
+            metode_pembayaran: 'ManualTransfer',
+            nominal: totalMenu,
+            status: 'Terkonfirmasi',
+            waktu_kadaluarsa: sql`SYSDATETIMEOFFSET()`,
+            paid_at: sql`SYSDATETIMEOFFSET()`,
+            catatan_verifikasi: 'Dicatat lunas oleh Admin (Layanan Khusus)',
+          });
+        }
+
+        // 8. Riwayat status & audit log
+        await tx.insert(reservasiStatusHistory).values({
+          reservasi_id: newReservasi.reservasi_id,
+          status_lama: null,
+          status_baru: statusReservasi,
+          diubah_oleh: params.adminId,
+        });
+
+        await insertAuditLogInTx(tx, {
+          actor,
+          actionType: 'INSERT',
+          resourceType: 'reservasi',
+          resourceId: newReservasi.reservasi_id,
+          oldValues: null,
+          newValues: { ...newReservasi, blok_ids: params.blokIds },
+        });
+
+        return { reservasi: newReservasi, blocks: lockedBlocks };
+      },
+      { isolationLevel: 'serializable' }
+    );
   },
 };
