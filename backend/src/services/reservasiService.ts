@@ -1,5 +1,5 @@
 import { reservasiRepository } from '../repositories/reservasiRepository.js';
-import { validateJadwalOperasional } from './blokMejaService.js';
+import { parseDurasiJam, validateJadwalOperasional } from './blokMejaService.js';
 import { AuditActor } from '../utils/auditHelper.js';
 import { parsePagination, PaginationMeta } from '../utils/apiResponse.js';
 import { isValidUuid, ServiceError } from '../utils/errors.js';
@@ -81,13 +81,15 @@ export const reservasiService = {
     }
 
     const settings = await reservasiRepository.getReservationSettings();
+    const durasiJam = parseDurasiJam(body.durasi_jam, settings.durasi_slot_jam);
     const jadwalReservasi = validateJadwalOperasional(
       body.jadwal_reservasi,
       settings.jam_buka,
-      settings.jam_tutup
+      settings.jam_tutup,
+      durasiJam
     );
     const jadwalSelesai = new Date(
-      jadwalReservasi.getTime() + settings.durasi_slot_jam * 60 * 60 * 1000
+      jadwalReservasi.getTime() + durasiJam * 60 * 60 * 1000
     );
 
     const holdStart = new Date();
@@ -541,13 +543,15 @@ export const reservasiService = {
     }
 
     const settings = await reservasiRepository.getReservationSettings();
+    const durasiJam = parseDurasiJam(body.durasi_jam, settings.durasi_slot_jam);
     const jadwalReservasi = validateJadwalOperasional(
       body.jadwal_reservasi,
       settings.jam_buka,
-      settings.jam_tutup
+      settings.jam_tutup,
+      durasiJam
     );
     const jadwalSelesai = new Date(
-      jadwalReservasi.getTime() + settings.durasi_slot_jam * 60 * 60 * 1000
+      jadwalReservasi.getTime() + durasiJam * 60 * 60 * 1000
     );
     const batasPenahanan = new Date(
       Date.now() + settings.batas_waktu_dp_menit * 60 * 1000

@@ -41,7 +41,7 @@ export const getBlocksAvailability = async (
   // #swagger.tags = ['Blok Meja']
   // #swagger.summary = 'E10: Denah blok meja beserta status ketersediaan (kosong/terisi/ditahan) pada jadwal terpilih'
   try {
-    const data = await blokMejaService.getAvailability(req.query.jadwal);
+    const data = await blokMejaService.getAvailability(req.query.jadwal, req.query.durasi_jam);
     sendSuccess(res, data, 'Ketersediaan blok meja berhasil diambil.');
   } catch (error) {
     handleError(res, 'E10 getBlocksAvailability', error);

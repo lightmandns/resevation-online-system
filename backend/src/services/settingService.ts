@@ -68,7 +68,7 @@ export const settingService = {
       );
     }
     if (body.durasi_slot_jam !== undefined) {
-      updates.durasi_slot_jam = parsePositiveInt(body.durasi_slot_jam, 'durasi_slot_jam', 1);
+      updates.durasi_slot_jam = parsePositiveInt(body.durasi_slot_jam, 'durasi_slot_jam', 3);
     }
     if (body.batas_submit_menu_hari !== undefined) {
       updates.batas_submit_menu_hari = parsePositiveInt(

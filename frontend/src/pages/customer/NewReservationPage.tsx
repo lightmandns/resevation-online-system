@@ -51,6 +51,16 @@ function extractBlocksArray(payload: unknown): BlockAvailability[] {
   return [];
 }
 
+const MIN_DURATION_HOURS = 3;
+
+function parseValidDuration(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const num = Number(trimmed);
+  if (!Number.isInteger(num) || num < MIN_DURATION_HOURS) return null;
+  return num;
+}
+
 export const NewReservationPage: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const initialMode = searchParams.get('layanan') === 'khusus' ? 'khusus' : 'reguler';
@@ -66,10 +76,12 @@ export const NewReservationPage: React.FC = () => {
   // Regular reservation state — synchronous local date
   const [visitDate, setVisitDate] = useState<string>(() => getTomorrowLocalDate());
   const [visitTime, setVisitTime] = useState<string>('12:00');
+  const [durationHours, setDurationHours] = useState<string>(String(MIN_DURATION_HOURS));
   const [guestCount, setGuestCount] = useState<number>(4);
 
   const [blocks, setBlocks] = useState<BlockAvailability[]>([]);
   const [checkedSchedule, setCheckedSchedule] = useState<string | null>(null);
+  const [checkedDuration, setCheckedDuration] = useState<number>(MIN_DURATION_HOURS);
   const [checkingBlocks, setCheckingBlocks] = useState(false);
   const [selectedBlocks, setSelectedBlocks] = useState<BlockAvailability[]>([]);
   const [submitting, setSubmitting] = useState(false);
@@ -97,41 +109,52 @@ export const NewReservationPage: React.FC = () => {
       });
   }, []);
 
-  const fetchBlocksForSchedule = useCallback(async (dateStr: string, timeStr: string) => {
-    setErrorMsg('');
-    if (!dateStr || !timeStr) {
-      setErrorMsg('Pilih tanggal dan jam kedatangan terlebih dahulu.');
-      return;
-    }
-    const iso = toWibIso(dateStr, timeStr);
-    if (new Date(iso).getTime() <= Date.now()) {
-      setErrorMsg('Pilih tanggal dan jam reservasi di masa depan.');
-      return;
-    }
-
-    setCheckingBlocks(true);
-    setSelectedBlocks([]);
-    try {
-      const res = await api.get<BlockAvailability[]>('/blocks/availability', { jadwal: iso });
-      const list = extractBlocksArray(res.data);
-      setBlocks(list);
-      setCheckedSchedule(iso);
-      if (list.length === 0) {
-        setErrorMsg('Belum ada blok meja aktif yang tersedia pada jadwal tersebut.');
+  const fetchBlocksForSchedule = useCallback(
+    async (dateStr: string, timeStr: string, durasi: number) => {
+      setErrorMsg('');
+      if (!dateStr || !timeStr) {
+        setErrorMsg('Pilih tanggal dan jam kedatangan terlebih dahulu.');
+        return;
       }
-    } catch (err) {
-      setBlocks([]);
-      setCheckedSchedule(null);
-      setErrorMsg(err instanceof Error ? err.message : 'Gagal memeriksa ketersediaan blok meja.');
-    } finally {
-      setCheckingBlocks(false);
-    }
-  }, []);
+      if (!Number.isInteger(durasi) || durasi < MIN_DURATION_HOURS) {
+        setErrorMsg(`Lama reservasi minimal ${MIN_DURATION_HOURS} jam (bilangan bulat).`);
+        return;
+      }
+      const iso = toWibIso(dateStr, timeStr);
+      if (new Date(iso).getTime() <= Date.now()) {
+        setErrorMsg('Pilih tanggal dan jam reservasi di masa depan.');
+        return;
+      }
+
+      setCheckingBlocks(true);
+      setSelectedBlocks([]);
+      try {
+        const res = await api.get<BlockAvailability[]>('/blocks/availability', {
+          jadwal: iso,
+          durasi_jam: durasi,
+        });
+        const list = extractBlocksArray(res.data);
+        setBlocks(list);
+        setCheckedSchedule(iso);
+        setCheckedDuration(durasi);
+        if (list.length === 0) {
+          setErrorMsg('Belum ada blok meja aktif yang tersedia pada jadwal tersebut.');
+        }
+      } catch (err) {
+        setBlocks([]);
+        setCheckedSchedule(null);
+        setErrorMsg(err instanceof Error ? err.message : 'Gagal memeriksa ketersediaan blok meja.');
+      } finally {
+        setCheckingBlocks(false);
+      }
+    },
+    []
+  );
 
   // Automatically load available blocks on mount when opening Regular mode
   useEffect(() => {
     if (mode === 'reguler' && !checkedSchedule) {
-      void fetchBlocksForSchedule(visitDate, visitTime);
+      void fetchBlocksForSchedule(visitDate, visitTime, MIN_DURATION_HOURS);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode]);
@@ -143,11 +166,16 @@ export const NewReservationPage: React.FC = () => {
 
   const handleCheckAvailability = async (e: React.FormEvent) => {
     e.preventDefault();
+    const parsedDuration = parseValidDuration(durationHours);
+    if (parsedDuration === null) {
+      setErrorMsg(`Lama reservasi minimal ${MIN_DURATION_HOURS} jam (bilangan bulat).`);
+      return;
+    }
     if (!Number.isInteger(guestCount) || guestCount < 1) {
       setErrorMsg('Jumlah tamu minimal 1 orang.');
       return;
     }
-    await fetchBlocksForSchedule(visitDate, visitTime);
+    await fetchBlocksForSchedule(visitDate, visitTime, parsedDuration);
   };
 
   const handleToggleBlock = (block: BlockAvailability) => {
@@ -163,6 +191,11 @@ export const NewReservationPage: React.FC = () => {
 
   const handleCreateRegular = async () => {
     setErrorMsg('');
+    const parsedDuration = parseValidDuration(durationHours);
+    if (parsedDuration === null) {
+      setErrorMsg(`Lama reservasi minimal ${MIN_DURATION_HOURS} jam (bilangan bulat).`);
+      return;
+    }
     if (!checkedSchedule) {
       setErrorMsg('Silakan cek ketersediaan area terlebih dahulu.');
       return;
@@ -183,6 +216,7 @@ export const NewReservationPage: React.FC = () => {
       const res = await api.post<CreatedReservationResponse>('/reservations', {
         jenis_layanan: 'Reguler',
         jadwal_reservasi: checkedSchedule,
+        durasi_jam: checkedDuration,
         jumlah_tamu: guestCount,
         blok_ids: selectedBlocks.map((b) => b.blok_id),
       });
@@ -299,7 +333,7 @@ export const NewReservationPage: React.FC = () => {
 
       {mode === 'reguler' ? (
         <div className="space-y-6">
-          {/* Step 1: Date, Time & Guests */}
+          {/* Step 1: Date, Time, Duration & Guests */}
           <form onSubmit={handleCheckAvailability} className="surface-card p-6">
             <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
               <div>
@@ -315,7 +349,7 @@ export const NewReservationPage: React.FC = () => {
               </span>
             </div>
 
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
               <div>
                 <label className="label-field" htmlFor="res-date">
                   Tanggal Kunjungan
@@ -327,7 +361,11 @@ export const NewReservationPage: React.FC = () => {
                     type="date"
                     min={getTodayLocalDate()}
                     value={visitDate}
-                    onChange={(e) => setVisitDate(e.target.value)}
+                    onChange={(e) => {
+                      setVisitDate(e.target.value);
+                      setCheckedSchedule(null);
+                      setSelectedBlocks([]);
+                    }}
                     required
                     className="input-field pl-10"
                   />
@@ -344,11 +382,43 @@ export const NewReservationPage: React.FC = () => {
                     id="res-time"
                     type="time"
                     value={visitTime}
-                    onChange={(e) => setVisitTime(e.target.value)}
+                    onChange={(e) => {
+                      setVisitTime(e.target.value);
+                      setCheckedSchedule(null);
+                      setSelectedBlocks([]);
+                    }}
                     required
                     className="input-field pl-10"
                   />
                 </div>
+              </div>
+
+              <div>
+                <label className="label-field" htmlFor="res-duration">
+                  Lama Reservasi (Jam)
+                </label>
+                <div className="relative">
+                  <Clock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-sage-500" />
+                  <input
+                    id="res-duration"
+                    type="number"
+                    min={MIN_DURATION_HOURS}
+                    step={1}
+                    value={durationHours}
+                    onChange={(e) => {
+                      setDurationHours(e.target.value);
+                      setCheckedSchedule(null);
+                      setSelectedBlocks([]);
+                    }}
+                    required
+                    className="input-field pl-10"
+                  />
+                </div>
+                {durationHours !== '' && parseValidDuration(durationHours) === null && (
+                  <p className="mt-1 text-[11px] font-medium text-red-600">
+                    Minimal {MIN_DURATION_HOURS} jam (bilangan bulat).
+                  </p>
+                )}
               </div>
 
               <div>
@@ -415,6 +485,11 @@ export const NewReservationPage: React.FC = () => {
                     </h3>
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-cream-100/90">
                       <span>
+                        Durasi:{' '}
+                        <strong className="text-cream-50">{checkedDuration} jam</strong>
+                      </span>
+                      <span>·</span>
+                      <span>
                         Kapasitas terpilih:{' '}
                         <strong className={capacityEnough ? 'text-emerald-300' : 'text-amber-300'}>
                           {totalCapacity} / {guestCount} tamu
@@ -427,8 +502,9 @@ export const NewReservationPage: React.FC = () => {
                       </span>
                     </div>
                     <p className="text-[11px] text-cream-100/75">
-                      Catatan: Setelah reservasi dibuat, blok meja akan ditahan sementara hingga
-                      pembayaran DP selesai. Transaksi DP tidak dapat di-refund.
+                      Catatan: Jadwal &amp; jam reservasi yang sudah dibuat bersifat final dan tidak
+                      dapat diubah oleh pihak mana pun. Blok meja ditahan sementara hingga
+                      pembayaran DP selesai, dan transaksi DP tidak dapat di-refund.
                     </p>
                   </div>
 

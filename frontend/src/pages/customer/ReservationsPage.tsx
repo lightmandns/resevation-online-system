@@ -5,7 +5,6 @@ import {
   CreditCard,
   Eye,
   FileText,
-  PartyPopper,
   Plus,
   Star,
   UtensilsCrossed,
@@ -107,14 +106,7 @@ export const ReservationsPage: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap gap-2.5">
-          <Link to="/reservasi/baru?layanan=khusus" className="btn-outline text-xs">
-            <PartyPopper className="h-4 w-4 text-gold-600" />
-            Reservasi Acara Khusus
-          </Link>
-          <Link to="/reservasi/baru" className="btn-primary text-xs">
-            <Plus className="h-4 w-4" />
-            Buat Reservasi Reguler
-          </Link>
+          
         </div>
       </div>
 
