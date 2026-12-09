@@ -293,12 +293,22 @@ export const ReservationDetailPage: React.FC = () => {
               <strong className="text-gold-700">{formatCurrency(totalMenu)}</strong>
             </p>
           </div>
-          {canPreOrder && (
+          {canPreOrder ? (
             <Link to={`/reservasi/${id}/pesan-menu`} className="btn-primary text-xs">
               <UtensilsCrossed className="h-4 w-4" />
               Tambah / Pesan Menu
             </Link>
-          )}
+          ) : canPayDp ? (
+            <button
+              type="button"
+              disabled
+              title="Selesaikan pembayaran DP terlebih dahulu untuk memesan menu"
+              className="btn-primary text-xs"
+            >
+              <UtensilsCrossed className="h-4 w-4" />
+              Tambah / Pesan Menu
+            </button>
+          ) : null}
         </div>
 
         {orders.length === 0 ? (

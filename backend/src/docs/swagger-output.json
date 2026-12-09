@@ -869,6 +869,13 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "durasi_jam",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
