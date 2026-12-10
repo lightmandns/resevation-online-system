@@ -9,31 +9,31 @@ import {
 
 const router = Router();
 
-// E42–E43: Bahan Masuk (Admin, Petugas Inventaris, dan Manajer otomatis lolos)
+// E42–E43: Bahan Masuk (Petugas Inventaris dan Manajer)
 router.get(
   '/ingredient-receipts',
   authenticateJwt,
-  authorizeRoles('Admin', 'Petugas Inventaris'),
+  authorizeRoles('Petugas Inventaris', 'Manajer'),
   listIngredientReceipts
 );
 router.post(
   '/ingredient-receipts',
   authenticateJwt,
-  authorizeRoles('Admin', 'Petugas Inventaris'),
+  authorizeRoles('Petugas Inventaris', 'Manajer'),
   createIngredientReceipt
 );
 
-// E44–E45: Stok Gudang (Petugas Inventaris, Admin, dan Manajer otomatis lolos)
+// E44–E45: Stok Gudang (Petugas Inventaris dan Manajer)
 router.get(
   '/inventory/stocks',
   authenticateJwt,
-  authorizeRoles('Petugas Inventaris', 'Admin'),
+  authorizeRoles('Petugas Inventaris', 'Manajer'),
   listInventoryStocks
 );
 router.patch(
   '/inventory/stocks/:id',
   authenticateJwt,
-  authorizeRoles('Petugas Inventaris', 'Admin'),
+  authorizeRoles('Petugas Inventaris', 'Manajer'),
   updateInventoryStock
 );
 

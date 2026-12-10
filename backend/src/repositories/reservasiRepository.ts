@@ -6,11 +6,13 @@ import {
   count,
   desc,
   eq,
+  exists,
   gt,
   inArray,
   like,
   lt,
   ne,
+  notExists,
   or,
   sql,
   type SQL,
@@ -555,10 +557,11 @@ export const reservasiRepository = {
    * E26 & E27 — Daftar reservasi untuk Admin/Manajer (aktif urut terdekat, riwayat urut terbaru)
    */
   async listAdmin(filter: {
-    mode: 'active' | 'history';
+    mode: 'all' | 'active' | 'history';
     tanggal?: string;
     namaPelanggan?: string;
     status?: string;
+    hasPreorder?: boolean;
     offset: number;
     perPage: number;
   }): Promise<{
@@ -572,14 +575,21 @@ export const reservasiRepository = {
     total: number;
   }> {
     const db = await getDb();
-    const conditions: SQL[] = [
-      inArray(
-        reservasi.status_reservasi,
-        filter.mode === 'active'
-          ? ['MenungguPembayaran', 'MenungguVerifikasi', 'Terkonfirmasi']
-          : ['Selesai', 'Dibatalkan', 'Ditolak', 'Kadaluarsa']
-      ),
-    ];
+    const conditions: SQL[] = [];
+
+    if (filter.mode === 'active') {
+      conditions.push(
+        inArray(reservasi.status_reservasi, [
+          'MenungguPembayaran',
+          'MenungguVerifikasi',
+          'Terkonfirmasi',
+        ])
+      );
+    } else if (filter.mode === 'history') {
+      conditions.push(
+        inArray(reservasi.status_reservasi, ['Selesai', 'Dibatalkan', 'Ditolak', 'Kadaluarsa'])
+      );
+    }
 
     if (filter.tanggal) {
       conditions.push(
@@ -592,8 +602,22 @@ export const reservasiRepository = {
     if (filter.status) {
       conditions.push(sql`LOWER(${reservasi.status_reservasi}) = LOWER(${filter.status})`);
     }
+    if (filter.hasPreorder !== undefined) {
+      const preorderSubquery = db
+        .select({ id: detailPesanan.order_detail_id })
+        .from(detailPesanan)
+        .where(
+          and(
+            eq(detailPesanan.reservasi_id, reservasi.reservasi_id),
+            ne(detailPesanan.status_item, 'Dibatalkan')
+          )
+        );
+      conditions.push(
+        filter.hasPreorder ? exists(preorderSubquery) : notExists(preorderSubquery)
+      );
+    }
 
-    const whereCond = and(...conditions);
+    const whereCond = conditions.length > 0 ? and(...conditions) : undefined;
 
     const countRes = await db
       .select({ total: count() })

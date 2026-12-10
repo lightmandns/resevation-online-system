@@ -1401,6 +1401,13 @@
             }
           },
           {
+            "name": "has_preorder",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "page",
             "in": "query",
             "schema": {
@@ -1460,12 +1467,19 @@
         "tags": [
           "Reservasi"
         ],
-        "summary": "E26: Daftar reservasi berjalan diurutkan dari tanggal terdekat (Admin/Manajer)",
+        "summary": "E26: Daftar reservasi berjalan / semua reservasi (Admin/Manajer)",
         "description": "",
         "parameters": [
           {
             "name": "authorization",
             "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "scope",
+            "in": "query",
             "schema": {
               "type": "string"
             }
@@ -1486,6 +1500,13 @@
           },
           {
             "name": "status",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "has_preorder",
             "in": "query",
             "schema": {
               "type": "string"

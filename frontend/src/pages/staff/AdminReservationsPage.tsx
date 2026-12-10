@@ -32,9 +32,36 @@ interface SpecialMenuDraft {
   harga_satuan: string;
 }
 
+const STATUS_OPTIONS_BY_TAB: Record<
+  'all' | 'active' | 'history',
+  Array<{ value: string; label: string }>
+> = {
+  all: [
+    { value: '', label: 'Semua Status' },
+    { value: 'MenungguPembayaran', label: 'Menunggu Pembayaran' },
+    { value: 'MenungguVerifikasi', label: 'Menunggu Verifikasi' },
+    { value: 'Terkonfirmasi', label: 'Terkonfirmasi' },
+    { value: 'Selesai', label: 'Selesai' },
+    { value: 'Ditolak', label: 'Ditolak' },
+    { value: 'Kadaluarsa', label: 'Kadaluarsa' },
+  ],
+  active: [
+    { value: '', label: 'Semua Status' },
+    { value: 'MenungguPembayaran', label: 'Menunggu Pembayaran' },
+    { value: 'MenungguVerifikasi', label: 'Menunggu Verifikasi' },
+    { value: 'Terkonfirmasi', label: 'Terkonfirmasi' },
+  ],
+  history: [
+    { value: '', label: 'Semua Status' },
+    { value: 'Selesai', label: 'Selesai' },
+    { value: 'Ditolak', label: 'Ditolak' },
+    { value: 'Kadaluarsa', label: 'Kadaluarsa' },
+  ],
+};
+
 export const AdminReservationsPage: React.FC = () => {
   const toast = useToast();
-  const [tab, setTab] = useState<'active' | 'history'>('active');
+  const [tab, setTab] = useState<'all' | 'active' | 'history'>('all');
   const [items, setItems] = useState<AdminReservationItem[]>([]);
   const [meta, setMeta] = useState<PaginationMeta | undefined>();
   const [page, setPage] = useState(1);
@@ -43,6 +70,7 @@ export const AdminReservationsPage: React.FC = () => {
   const [tanggal, setTanggal] = useState('');
   const [namaPelanggan, setNamaPelanggan] = useState('');
   const [status, setStatus] = useState('');
+  const [hasPreorder, setHasPreorder] = useState<'' | 'true' | 'false'>('');
 
   // Detail modal
   const [detailData, setDetailData] = useState<ReservationDetail | null>(null);
@@ -69,11 +97,13 @@ export const AdminReservationsPage: React.FC = () => {
     setLoading(true);
     try {
       const endpoint =
-        tab === 'active' ? '/admin/reservations' : '/admin/reservations/history';
+        tab === 'history' ? '/admin/reservations/history' : '/admin/reservations';
       const res = await api.get<AdminReservationItem[]>(endpoint, {
+        scope: tab === 'all' ? 'all' : undefined,
         tanggal: tanggal || undefined,
         nama_pelanggan: namaPelanggan || undefined,
         status: status || undefined,
+        has_preorder: hasPreorder || undefined,
         page,
         per_page: 15,
       });
@@ -84,7 +114,7 @@ export const AdminReservationsPage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [tab, tanggal, namaPelanggan, status, page, toast]);
+  }, [tab, tanggal, namaPelanggan, status, hasPreorder, page, toast]);
 
   useEffect(() => {
     void loadList();
@@ -191,33 +221,55 @@ export const AdminReservationsPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Mode Tabs */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex rounded-full border border-cream-300 bg-cream-50 p-1">
-          <button
-            type="button"
-            onClick={() => {
-              setTab('active');
-              setPage(1);
-            }}
-            className={`rounded-full px-4 py-1.5 text-xs font-bold transition-all ${
-              tab === 'active' ? 'bg-sage-800 text-cream-50' : 'text-sage-700'
-            }`}
-          >
-            Reservasi Berjalan
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setTab('history');
-              setPage(1);
-            }}
-            className={`rounded-full px-4 py-1.5 text-xs font-bold transition-all ${
-              tab === 'history' ? 'bg-sage-800 text-cream-50' : 'text-sage-700'
-            }`}
-          >
-            Riwayat Selesai / Batal
-          </button>
+      {/* Mode Tabs + Status Switcher */}
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="inline-flex flex-wrap rounded-full border border-cream-300 bg-cream-50 p-1">
+            {(
+              [
+                { value: 'all', label: 'Semua Reservasi' },
+                { value: 'active', label: 'Reservasi Berjalan' },
+                { value: 'history', label: 'Riwayat Selesai / Batal' },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() => {
+                  setTab(opt.value);
+                  setStatus('');
+                  setPage(1);
+                }}
+                className={`rounded-full px-4 py-1.5 text-xs font-bold transition-all ${
+                  tab === opt.value ? 'bg-sage-800 text-cream-50' : 'text-sage-700'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex flex-wrap gap-1 rounded-2xl border border-cream-300 bg-cream-50 p-1">
+            {STATUS_OPTIONS_BY_TAB[tab].map((opt) => (
+              <button
+                key={opt.value || 'all-status'}
+                type="button"
+                onClick={() => {
+                  setStatus(opt.value);
+                  setPage(1);
+                }}
+                className={`rounded-full px-3.5 py-1.5 text-xs font-bold transition-all ${
+                  status === opt.value
+                    ? 'bg-sage-800 text-cream-50'
+                    : 'text-sage-700 hover:bg-cream-200/70'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
@@ -252,30 +304,29 @@ export const AdminReservationsPage: React.FC = () => {
           />
         </div>
         <div>
-          <label className="label-field">Status</label>
+          <label className="label-field">Pre-Order Menu</label>
           <select
-            value={status}
+            value={hasPreorder}
             onChange={(e) => {
-              setStatus(e.target.value);
+              setHasPreorder(e.target.value as '' | 'true' | 'false');
               setPage(1);
             }}
             className="input-field"
           >
-            <option value="">Semua Status</option>
-            <option value="MenungguPembayaran">Menunggu Pembayaran</option>
-            <option value="MenungguVerifikasi">Menunggu Verifikasi</option>
-            <option value="Terkonfirmasi">Terkonfirmasi</option>
-            <option value="Selesai">Selesai</option>
-            <option value="Batal">Batal</option>
+            <option value="">Semua Pesanan (General)</option>
+            <option value="true">Dengan Pre-Order Menu</option>
+            <option value="false">Tanpa Pre-Order Menu</option>
           </select>
         </div>
         <div className="flex items-end">
           <button
             type="button"
             onClick={() => {
+              setTab('all');
               setTanggal('');
               setNamaPelanggan('');
               setStatus('');
+              setHasPreorder('');
               setPage(1);
             }}
             className="btn-outline w-full text-xs"

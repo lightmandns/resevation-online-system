@@ -328,11 +328,12 @@ export const reservasiService = {
    * E26 & E27 — Daftar reservasi berjalan (terdekat) & riwayat selesai (terbaru) untuk Admin/Manajer
    */
   async listAdminReservations(
-    mode: 'active' | 'history',
+    mode: 'all' | 'active' | 'history',
     query: {
       tanggal?: unknown;
       nama_pelanggan?: unknown;
       status?: unknown;
+      has_preorder?: unknown;
       page?: unknown;
       per_page?: unknown;
     }
@@ -361,12 +362,20 @@ export const reservasiService = {
         ? String(query.status).trim()
         : undefined;
 
+    let hasPreorder: boolean | undefined;
+    if (query.has_preorder !== undefined && String(query.has_preorder).trim() !== '') {
+      const raw = String(query.has_preorder).trim().toLowerCase();
+      if (raw === 'true' || raw === '1') hasPreorder = true;
+      else if (raw === 'false' || raw === '0') hasPreorder = false;
+    }
+
     const { page, perPage, offset } = parsePagination(query.page, query.per_page);
     const { rows, total } = await reservasiRepository.listAdmin({
       mode,
       tanggal,
       namaPelanggan,
       status,
+      hasPreorder,
       offset,
       perPage,
     });

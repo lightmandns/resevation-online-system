@@ -31,7 +31,8 @@ const STATUS_FILTERS = [
   { value: 'MenungguVerifikasi', label: 'Menunggu Verifikasi' },
   { value: 'Terkonfirmasi', label: 'Terkonfirmasi' },
   { value: 'Selesai', label: 'Selesai' },
-  { value: 'Batal', label: 'Batal' },
+  { value: 'Ditolak', label: 'Ditolak' },
+  { value: 'Kadaluarsa', label: 'Kadaluarsa' },
 ];
 
 export const ReservationsPage: React.FC = () => {

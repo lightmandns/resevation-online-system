@@ -28,7 +28,6 @@ export const ManagerDashboardPage: React.FC = () => {
 
   const [tanggalMulai, setTanggalMulai] = useState('');
   const [tanggalSelesai, setTanggalSelesai] = useState('');
-  const [status, setStatus] = useState('');
 
   const loadDashboard = useCallback(async () => {
     setLoading(true);
@@ -36,7 +35,6 @@ export const ManagerDashboardPage: React.FC = () => {
       const res = await api.get<ManagerDashboardData>('/manager/dashboard', {
         tanggal_mulai: tanggalMulai || undefined,
         tanggal_selesai: tanggalSelesai || undefined,
-        status: status || undefined,
       });
       setData(res.data);
     } catch (err) {
@@ -44,7 +42,7 @@ export const ManagerDashboardPage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [tanggalMulai, tanggalSelesai, status, toast]);
+  }, [tanggalMulai, tanggalSelesai, toast]);
 
   useEffect(() => {
     void loadDashboard();
@@ -70,7 +68,7 @@ export const ManagerDashboardPage: React.FC = () => {
       </div>
 
       {/* Filters */}
-      <div className="surface-card grid grid-cols-1 gap-3 p-4 sm:grid-cols-4">
+      <div className="surface-card grid grid-cols-1 gap-3 p-4 sm:grid-cols-3">
         <div>
           <label className="label-field">Tanggal Mulai</label>
           <input
@@ -89,33 +87,17 @@ export const ManagerDashboardPage: React.FC = () => {
             className="input-field"
           />
         </div>
-        <div>
-          <label className="label-field">Filter Status Reservasi</label>
-          <select
-            value={status}
-            onChange={(e) => setStatus(e.target.value)}
-            className="input-field"
-          >
-            <option value="">Semua Status</option>
-            <option value="MenungguPembayaran">Menunggu Pembayaran</option>
-            <option value="MenungguVerifikasi">Menunggu Verifikasi</option>
-            <option value="Terkonfirmasi">Terkonfirmasi</option>
-            <option value="Selesai">Selesai</option>
-            <option value="Batal">Batal</option>
-          </select>
-        </div>
         <div className="flex items-end gap-2">
           <button type="button" onClick={loadDashboard} className="btn-primary flex-1 text-xs">
             <Filter className="h-3.5 w-3.5" />
             Terapkan
           </button>
-          {(tanggalMulai || tanggalSelesai || status) && (
+          {(tanggalMulai || tanggalSelesai) && (
             <button
               type="button"
               onClick={() => {
                 setTanggalMulai('');
                 setTanggalSelesai('');
-                setStatus('');
               }}
               className="btn-outline px-3 text-xs"
             >
