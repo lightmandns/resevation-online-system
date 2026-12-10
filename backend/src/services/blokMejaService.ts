@@ -235,7 +235,28 @@ export const blokMejaService = {
 
     const existing = await blokMejaRepository.findByName(rawName);
     if (existing) {
-      throw new ServiceError(409, 'ERR-VAL-02', 'ID blok sudah digunakan.', 'kode_blok');
+      if (existing.is_active) {
+        throw new ServiceError(409, 'ERR-VAL-02', 'ID blok sudah digunakan.', 'kode_blok');
+      }
+
+      const reactivated = await blokMejaRepository.reactivate(
+        existing.blok_id,
+        existing,
+        {
+          nama_blok: rawName,
+          kapasitas,
+          nominal_dp: nominalDp,
+          deskripsi: fasilitas,
+          link_foto: fotoUrl,
+        },
+        actor
+      );
+
+      if (existing.link_foto && existing.link_foto !== fotoUrl) {
+        await deleteSupabaseObjectByUrl(existing.link_foto);
+      }
+
+      return formatBlok(reactivated);
     }
 
     const created = await blokMejaRepository.create(

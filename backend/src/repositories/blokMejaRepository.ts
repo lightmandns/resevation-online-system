@@ -319,6 +319,50 @@ export const blokMejaRepository = {
     });
   },
 
+  async reactivate(
+    blokId: string,
+    oldRow: BlokMejaRow,
+    data: {
+      nama_blok: string;
+      kapasitas: number;
+      nominal_dp: number;
+      deskripsi: string | null;
+      link_foto: string | null;
+    },
+    actor: AuditActor
+  ): Promise<BlokMejaRow> {
+    const db = await getDb();
+    return db.transaction(async (tx) => {
+      const updated = await tx
+        .update(blokmeja)
+        .set({
+          nama_blok: data.nama_blok,
+          kapasitas: data.kapasitas,
+          nominal_dp: data.nominal_dp,
+          deskripsi: data.deskripsi,
+          link_foto: data.link_foto,
+          status_ketersediaan: 'Tersedia',
+          is_active: true,
+          updated_at: sql`SYSDATETIMEOFFSET()`,
+        })
+        .output()
+        .where(eq(blokmeja.blok_id, blokId));
+
+      const newRow = updated[0];
+
+      await insertAuditLogInTx(tx, {
+        actor,
+        actionType: 'UPDATE',
+        resourceType: 'blokmeja',
+        resourceId: blokId,
+        oldValues: oldRow,
+        newValues: newRow,
+      });
+
+      return newRow;
+    });
+  },
+
   async softDelete(blokId: string, oldRow: BlokMejaRow, actor: AuditActor): Promise<void> {
     const db = await getDb();
     await db.transaction(async (tx) => {
