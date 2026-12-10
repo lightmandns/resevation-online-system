@@ -133,9 +133,9 @@ export const blokMejaRepository = {
       is_active: Boolean(b.is_active),
       availability_status: !b.is_active
         ? 'dinonaktifkan'
-        : terisiSet.has(b.blok_id) || b.status_ketersediaan === 'Terisi'
+        : terisiSet.has(b.blok_id)
           ? 'terisi'
-          : ditahanSet.has(b.blok_id) || b.status_ketersediaan === 'Waiting'
+          : ditahanSet.has(b.blok_id)
             ? 'ditahan'
             : 'kosong',
     }));
