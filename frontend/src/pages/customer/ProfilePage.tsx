@@ -4,6 +4,7 @@ import { api } from '../../lib/api';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import type { AuthUser } from '../../types/api';
+import { formatWhatsAppInput, normalizeWhatsAppSubmit } from '../../utils/format';
 import { PageTransition } from '../../components/ui/Reveal';
 
 export const ProfilePage: React.FC = () => {
@@ -22,7 +23,7 @@ export const ProfilePage: React.FC = () => {
       .then((res) => {
         setUser(res.data);
         setNama(res.data.nama || '');
-        setNoWhatsapp(res.data.no_whatsapp || '');
+        setNoWhatsapp(formatWhatsAppInput(res.data.no_whatsapp || ''));
       })
       .catch(() => {});
   }, [setUser]);
@@ -33,7 +34,7 @@ export const ProfilePage: React.FC = () => {
     try {
       const payload: Record<string, string> = {
         nama: nama.trim(),
-        no_whatsapp: noWhatsapp.trim(),
+        no_whatsapp: normalizeWhatsAppSubmit(noWhatsapp),
       };
       if (newPassword.trim()) {
         payload.current_password = currentPassword;
@@ -94,10 +95,12 @@ export const ProfilePage: React.FC = () => {
               <Phone className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-sage-500" />
               <input
                 type="tel"
+                inputMode="numeric"
                 required
                 value={noWhatsapp}
-                onChange={(e) => setNoWhatsapp(e.target.value)}
-                placeholder="0812xxxxxxxx"
+                onChange={(e) => setNoWhatsapp(formatWhatsAppInput(e.target.value))}
+                onBlur={() => setNoWhatsapp((prev) => normalizeWhatsAppSubmit(prev))}
+                placeholder="62812xxxxxxxx"
                 className="input-field pl-10"
               />
             </div>

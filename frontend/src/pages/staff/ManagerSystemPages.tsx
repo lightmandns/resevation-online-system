@@ -21,7 +21,13 @@ import type {
   PaginationMeta,
   SystemSettings,
 } from '../../types/api';
-import { formatDateId, formatDateTimeWib, shortCode } from '../../utils/format';
+import {
+  formatDateId,
+  formatDateTimeWib,
+  formatWhatsAppInput,
+  normalizeWhatsAppSubmit,
+  shortCode,
+} from '../../utils/format';
 import { PageTransition } from '../../components/ui/Reveal';
 import { StatusBadge } from '../../components/ui/StatusBadge';
 import { SkeletonTable } from '../../components/ui/Skeleton';
@@ -90,7 +96,7 @@ export const AdminUsersPage: React.FC = () => {
     setEditing(u);
     setNama(u.nama);
     setEmail(u.email);
-    setNoWhatsapp(u.no_whatsapp ?? '');
+    setNoWhatsapp(formatWhatsAppInput(u.no_whatsapp ?? ''));
     setRole(u.role);
     setPassword('');
     setIsActive(u.is_active !== false);
@@ -104,7 +110,7 @@ export const AdminUsersPage: React.FC = () => {
       const body: Record<string, unknown> = {
         nama: nama.trim(),
         email: email.trim(),
-        no_whatsapp: noWhatsapp.trim(),
+        no_whatsapp: normalizeWhatsAppSubmit(noWhatsapp),
         role,
         is_active: isActive,
       };
@@ -283,9 +289,12 @@ export const AdminUsersPage: React.FC = () => {
               <label className="label-field">Nomor WhatsApp</label>
               <input
                 type="tel"
+                inputMode="numeric"
                 required
                 value={noWhatsapp}
-                onChange={(e) => setNoWhatsapp(e.target.value)}
+                onChange={(e) => setNoWhatsapp(formatWhatsAppInput(e.target.value))}
+                onBlur={() => setNoWhatsapp((prev) => normalizeWhatsAppSubmit(prev))}
+                placeholder="0812xxxxxxxx atau 62812..."
                 className="input-field"
               />
             </div>
@@ -498,7 +507,7 @@ export const SettingsPage: React.FC = () => {
       await api.patch('/settings', {
         jam_buka: jamBuka,
         jam_tutup: jamTutup,
-        whatsapp_admin: whatsappAdmin.trim(),
+        whatsapp_admin: normalizeWhatsAppSubmit(whatsappAdmin),
         durasi_slot_jam: Number(durasiSlot),
         batas_waktu_dp_menit: Number(batasDp),
         batas_waktu_pelunasan_menit: Number(batasPelunasan),
@@ -553,9 +562,11 @@ export const SettingsPage: React.FC = () => {
               <label className="label-field">Nomor WhatsApp Admin (Format 628...)</label>
               <input
                 type="tel"
+                inputMode="numeric"
                 required
                 value={whatsappAdmin}
-                onChange={(e) => setWhatsappAdmin(e.target.value)}
+                onChange={(e) => setWhatsappAdmin(formatWhatsAppInput(e.target.value))}
+                onBlur={() => setWhatsappAdmin((prev) => normalizeWhatsAppSubmit(prev))}
                 className="input-field"
               />
             </div>

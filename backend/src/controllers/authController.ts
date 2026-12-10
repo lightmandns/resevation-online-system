@@ -32,6 +32,14 @@ export const register = async (req: Request, res: Response): Promise<void> => {
      } */
   try {
     const data = await authService.register(req.body ?? {});
+    if (data.account_status === 'unverified') {
+      const msg = data.has_active_otp
+        ? 'Akun dengan email ini sudah terdaftar tetapi belum terverifikasi. Silakan masukkan kode OTP yang sebelumnya dikirim ke email Anda, atau kirim ulang OTP jika diperlukan.'
+        : 'Akun dengan email ini sudah terdaftar tetapi belum terverifikasi dan kode OTP sebelumnya telah kedaluwarsa. Silakan klik Kirim Ulang Kode OTP pada halaman verifikasi.';
+      sendSuccess(res, data, msg, 200);
+      return;
+    }
+
     sendSuccess(
       res,
       data,
@@ -60,11 +68,11 @@ export const resendOtp = async (req: Request, res: Response): Promise<void> => {
   // #swagger.summary = 'Kirim ulang kode OTP verifikasi email (berlaku 10 menit)'
   // #swagger.security = []
   try {
-    await authService.resendVerificationOtp(req.body ?? {});
+    const data = await authService.resendVerificationOtp(req.body ?? {});
     sendSuccess(
       res,
-      {},
-      'Jika akun belum terverifikasi, kode OTP baru telah dikirim ke email Anda.'
+      data,
+      'Kode OTP baru telah dikirim ke email Anda. Kode OTP lama sudah tidak berlaku.'
     );
   } catch (error) {
     handleError(res, 'resendOtp', error);
@@ -116,7 +124,7 @@ export const logout = async (req: V1AuthRequest, res: Response): Promise<void> =
 
 export const forgotPassword = async (req: Request, res: Response): Promise<void> => {
   // #swagger.tags = ['Auth (E01-E05)']
-  // #swagger.summary = 'E04: Minta tautan reset password (respons selalu netral)'
+  // #swagger.summary = 'E04: Kirim kode OTP reset password ke email terdaftar & aktif'
   // #swagger.security = []
   /* #swagger.requestBody = {
         required: true,
@@ -127,10 +135,22 @@ export const forgotPassword = async (req: Request, res: Response): Promise<void>
         }
      } */
   try {
-    await authService.forgotPassword(req.body ?? {});
-    sendSuccess(res, null, 'Jika email terdaftar, tautan reset telah dikirim');
+    const data = await authService.forgotPassword(req.body ?? {});
+    sendSuccess(res, data, 'Kode OTP reset password telah dikirim ke email Anda.');
   } catch (error) {
     handleError(res, 'E04 forgotPassword', error);
+  }
+};
+
+export const verifyResetOtp = async (req: Request, res: Response): Promise<void> => {
+  // #swagger.tags = ['Auth (E01-E05)']
+  // #swagger.summary = 'Verifikasi kode OTP reset password sebelum mengisi password baru'
+  // #swagger.security = []
+  try {
+    const data = await authService.verifyResetOtp(req.body ?? {});
+    sendSuccess(res, data, 'Kode OTP valid. Silakan buat password baru Anda.');
+  } catch (error) {
+    handleError(res, 'verifyResetOtp', error);
   }
 };
 

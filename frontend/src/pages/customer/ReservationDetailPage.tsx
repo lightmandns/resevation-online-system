@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useLocation, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
   Calendar,
@@ -28,6 +28,7 @@ import { SkeletonStatGrid } from '../../components/ui/Skeleton';
 
 export const ReservationDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
+  const { hash } = useLocation();
   const toast = useToast();
 
   const [detail, setDetail] = useState<ReservationDetail | null>(null);
@@ -63,6 +64,12 @@ export const ReservationDetailPage: React.FC = () => {
   useEffect(() => {
     void loadDetail();
   }, [loadDetail]);
+
+  useEffect(() => {
+    if (!loading && detail && hash === '#ulasan') {
+      document.getElementById('ulasan')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, [loading, detail, hash]);
 
   const handleSubmitReview = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -397,6 +404,7 @@ export const ReservationDetailPage: React.FC = () => {
         </div>
 
         <div className="surface-card p-6">
+        <div id="ulasan" className="surface-card p-6"></div>
           <h2 className="font-serif text-2xl text-sage-900">Rating &amp; Ulasan Kunjungan</h2>
           {detail.ulasan ? (
             <div className="mt-4 rounded-2xl border border-gold-200 bg-gold-50/70 p-4">

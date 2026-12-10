@@ -1,4 +1,4 @@
-import { and, count, eq, gt, isNull, sql } from 'drizzle-orm';
+import { and, count, desc, eq, gt, isNull, sql } from 'drizzle-orm';
 import {
   getDb,
   users,
@@ -193,6 +193,66 @@ export const authRepository = {
       token_hash: tokenHash,
       expires_at: expiresAt,
     });
+  },
+
+  async findTokenByHash(tokenHash: string): Promise<PasswordResetTokenRow | null> {
+    const db = await getDb();
+    const rows = await db
+      .select({
+        token_id: passwordResetTokens.token_id,
+        user_id: passwordResetTokens.user_id,
+        token_hash: passwordResetTokens.token_hash,
+        expires_at: passwordResetTokens.expires_at,
+        used_at: passwordResetTokens.used_at,
+      })
+      .from(passwordResetTokens)
+      .where(eq(passwordResetTokens.token_hash, tokenHash));
+    return rows[0] ?? null;
+  },
+
+  async getVerificationOtpStats(
+    userId: string,
+    windowMinutes = 60
+  ): Promise<{
+    latestCreatedAt: Date | null;
+    sentInWindow: number;
+    hasActiveToken: boolean;
+  }> {
+    const db = await getDb();
+
+    const [latestRows, sentCountRows, activeCountRows] = await Promise.all([
+      db
+        .select({ created_at: passwordResetTokens.created_at })
+        .top(1)
+        .from(passwordResetTokens)
+        .where(eq(passwordResetTokens.user_id, userId))
+        .orderBy(desc(passwordResetTokens.created_at)),
+      db
+        .select({ cnt: count() })
+        .from(passwordResetTokens)
+        .where(
+          and(
+            eq(passwordResetTokens.user_id, userId),
+            sql`${passwordResetTokens.created_at} >= DATEADD(MINUTE, -${windowMinutes}, SYSDATETIMEOFFSET())`
+          )
+        ),
+      db
+        .select({ cnt: count() })
+        .from(passwordResetTokens)
+        .where(
+          and(
+            eq(passwordResetTokens.user_id, userId),
+            isNull(passwordResetTokens.used_at),
+            gt(passwordResetTokens.expires_at, sql`SYSDATETIMEOFFSET()`)
+          )
+        ),
+    ]);
+
+    return {
+      latestCreatedAt: latestRows[0]?.created_at ?? null,
+      sentInWindow: Number(sentCountRows[0]?.cnt ?? 0),
+      hasActiveToken: Number(activeCountRows[0]?.cnt ?? 0) > 0,
+    };
   },
 
   async findValidResetToken(tokenHash: string): Promise<PasswordResetTokenRow | null> {

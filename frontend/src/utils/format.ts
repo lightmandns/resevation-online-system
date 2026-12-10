@@ -177,6 +177,27 @@ export function normalizeMenuItem(raw: Partial<MenuItem> & Record<string, unknow
   };
 }
 
+export function formatWhatsAppInput(raw: string): string {
+  let digits = raw.replace(/\D/g, '');
+  if (digits.startsWith('0') && digits.length >= 2) {
+    digits = `62${digits.replace(/^0+/, '')}`;
+  }
+  if (digits.startsWith('620')) {
+    digits = `62${digits.slice(2).replace(/^0+/, '')}`;
+  }
+  return digits.slice(0, 15);
+}
+
+export function normalizeWhatsAppSubmit(raw: string): string {
+  let digits = formatWhatsAppInput(raw);
+  if (digits.startsWith('0')) {
+    digits = `62${digits.replace(/^0+/, '')}`;
+  } else if (digits.startsWith('8')) {
+    digits = `62${digits}`;
+  }
+  return digits.slice(0, 15);
+}
+
 export function buildWhatsAppLink(phone: string | null | undefined, message: string): string {
   const cleaned = String(phone || '6281234567890').replace(/[^\d]/g, '');
   const normalized = cleaned.startsWith('0') ? `62${cleaned.slice(1)}` : cleaned;

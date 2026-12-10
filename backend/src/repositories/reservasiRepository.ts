@@ -270,17 +270,39 @@ export const reservasiRepository = {
           );
         }
 
-        // 2. Validasi total kapasitas blok
+        // 2. Validasi aturan kapasitas blok (cukup, minimal 50% terisi, dan tidak ada blok berlebih)
         const totalKapasitas = lockedBlocks.reduce((sum, b) => sum + b.kapasitas, 0);
         if (params.jumlahTamu > totalKapasitas) {
           throw new ServiceError(
             422,
             'ERR-VAL-02',
-            `Jumlah tamu (${params.jumlahTamu}) melebihi total kapasitas blok terpilih (${totalKapasitas}).`,
+            `Total kapasitas blok terpilih (${totalKapasitas} orang) belum mencukupi untuk ${params.jumlahTamu} tamu.`,
+            'blok_ids'
+          );
+        }
+
+        const minimalTamu = Math.ceil(totalKapasitas * 0.5);
+        if (params.jumlahTamu * 2 < totalKapasitas) {
+          throw new ServiceError(
+            422,
+            'ERR-VAL-02',
+            `Jumlah tamu (${params.jumlahTamu} orang) minimal harus 50% dari total kapasitas blok terpilih (minimal ${minimalTamu} orang untuk kapasitas ${totalKapasitas} orang).`,
             'jumlah_tamu'
           );
         }
 
+        if (lockedBlocks.length > 1) {
+          const kapasitasTerkecil = Math.min(...lockedBlocks.map((b) => b.kapasitas));
+          if (totalKapasitas - kapasitasTerkecil >= params.jumlahTamu) {
+            throw new ServiceError(
+              422,
+              'ERR-VAL-02',
+              `Penambahan blok tidak diperbolehkan karena kapasitas sudah mencukupi ${params.jumlahTamu} tamu tanpa perlu memilih seluruh blok tersebut.`,
+              'blok_ids'
+            );
+          }
+        }
+        
         // 3. Cek ulang bentrok jadwal secara atomik pada slot [jadwalReservasi, jadwalSelesai)
         const conflictResult = await tx
           .select({ cnt: count() })

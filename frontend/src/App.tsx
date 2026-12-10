@@ -243,7 +243,7 @@ export function App() {
                 <Route
                   path="stok"
                   element={
-                    <RequireRole roles={['Petugas Inventaris', 'Admin', 'Manajer']}>
+                    <RequireRole roles={['Petugas Inventaris', 'Manajer']}>
                       <InventoryStocksPage />
                     </RequireRole>
                   }
@@ -251,7 +251,7 @@ export function App() {
                 <Route
                   path="bahan-masuk"
                   element={
-                    <RequireRole roles={['Petugas Inventaris', 'Admin', 'Manajer']}>
+                    <RequireRole roles={['Petugas Inventaris', 'Manajer']}>
                       <IngredientReceiptsPage />
                     </RequireRole>
                   }

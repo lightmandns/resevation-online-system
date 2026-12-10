@@ -6,6 +6,7 @@ import {
   login,
   logout,
   forgotPassword,
+  verifyResetOtp,
   resetPassword,
   getProfile,
   updateProfile,
@@ -27,6 +28,7 @@ router.post('/verify-email', authRateLimiter, verifyEmail);
 router.post('/resend-otp', authRateLimiter, resendOtp);
 router.post('/login', authRateLimiter, login);
 router.post('/password/forgot', authRateLimiter, forgotPassword);
+router.post('/password/verify-otp', authRateLimiter, verifyResetOtp);
 router.post('/password/reset', authRateLimiter, resetPassword);
 
 // Protected auth routes (E03 + profil sendiri)
