@@ -166,6 +166,7 @@ export const reservasiService = {
         row.status_reservasi === 'MenungguPembayaran' && holdMs > nowMs;
       const pesanMenu =
         row.status_reservasi === 'Terkonfirmasi' &&
+        row.status_pelunasan !== 'Terkonfirmasi' &&
         nowMs <= jadwalMs - menuDeadlineMs;
       const lihatReceipt =
         row.status_reservasi === 'Terkonfirmasi' || row.status_reservasi === 'Selesai';

@@ -8,6 +8,7 @@ import {
   menus,
   detailPesanan,
   notifikasi,
+  pembayaran,
 } from '../db/index.js';
 import { AuditActor, insertAuditLogInTx } from '../utils/auditHelper.js';
 import { ServiceError } from '../utils/errors.js';
@@ -85,6 +86,21 @@ export const pesananRepository = {
       .innerJoin(users, eq(users.user_id, reservasi.user_id))
       .where(eq(reservasi.reservasi_id, reservasiId));
     return rows[0] ?? null;
+  },
+
+  async hasConfirmedPelunasan(reservasiId: string): Promise<boolean> {
+    const db = await getDb();
+    const result = await db
+      .select({ cnt: count() })
+      .from(pembayaran)
+      .where(
+        and(
+          eq(pembayaran.reservasi_id, reservasiId),
+          eq(pembayaran.jenis_pembayaran, 'Pelunasan'),
+          eq(pembayaran.status, 'Terkonfirmasi')
+        )
+      );
+    return Number(result[0]?.cnt ?? 0) > 0;
   },
 
   /**

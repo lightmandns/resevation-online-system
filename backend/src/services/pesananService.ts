@@ -59,6 +59,15 @@ export const pesananService = {
       );
     }
 
+    const pelunasanPaid = await pesananRepository.hasConfirmedPelunasan(reservasiId);
+    if (pelunasanPaid) {
+      throw new ServiceError(
+        409,
+        'ERR-PAY-03',
+        'Pelunasan menu untuk reservasi ini sudah dibayar.'
+      );
+    }
+
     const settings = await pesananRepository.getOrderSettings();
     const jadwalMs = new Date(ctx.jadwal_reservasi).getTime();
     const deadlineMs = jadwalMs - settings.batas_submit_menu_hari * 24 * 60 * 60 * 1000;

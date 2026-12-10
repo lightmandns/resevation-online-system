@@ -110,15 +110,16 @@ export const ReservationDetailPage: React.FC = () => {
   const canPayDp =
     detail.reservasi.status === 'MenungguPembayaran' ||
     detail.reservasi.status === 'MenungguVerifikasi';
-  const canPreOrder = detail.reservasi.status === 'Terkonfirmasi';
+  const isPelunasanPaid = detail.pembayaran.some(
+    (p) =>
+      p.jenis === 'Pelunasan' &&
+      (p.status === 'Terkonfirmasi' || p.status_pembayaran === 'Terkonfirmasi')
+  );
+  const canPreOrder = detail.reservasi.status === 'Terkonfirmasi' && !isPelunasanPaid;
   const canSeeReceipt =
     detail.reservasi.status === 'Terkonfirmasi' || detail.reservasi.status === 'Selesai';
   const hasUnpaidAcceptedOrders =
-    canPreOrder &&
-    totalMenu > 0 &&
-    !detail.pembayaran.some(
-      (p) => p.jenis === 'Pelunasan' && (p.status === 'Terkonfirmasi' || p.status_pembayaran === 'Terkonfirmasi')
-    );
+    canPreOrder && totalMenu > 0 && !isPelunasanPaid;
 
   return (
     <PageTransition className="mx-auto max-w-5xl px-4 py-8 sm:px-6 lg:px-8">
@@ -154,11 +155,15 @@ export const ReservationDetailPage: React.FC = () => {
               <UtensilsCrossed className="h-4 w-4" />
               Pesan Menu (Pre-Order)
             </Link>
-          ) : canPayDp ? (
+          ) : canPayDp || isPelunasanPaid ? (
             <button
               type="button"
               disabled
-              title="Selesaikan pembayaran DP terlebih dahulu untuk memesan menu"
+              title={
+                isPelunasanPaid
+                  ? 'Pelunasan menu sudah dibayar'
+                  : 'Selesaikan pembayaran DP terlebih dahulu untuk memesan menu'
+              }
               className="btn-primary text-xs"
             >
               <UtensilsCrossed className="h-4 w-4" />
@@ -308,11 +313,15 @@ export const ReservationDetailPage: React.FC = () => {
               <UtensilsCrossed className="h-4 w-4" />
               Tambah / Pesan Menu
             </Link>
-          ) : canPayDp ? (
+          ) : canPayDp || isPelunasanPaid ? (
             <button
               type="button"
               disabled
-              title="Selesaikan pembayaran DP terlebih dahulu untuk memesan menu"
+              title={
+                isPelunasanPaid
+                  ? 'Pelunasan menu sudah dibayar'
+                  : 'Selesaikan pembayaran DP terlebih dahulu untuk memesan menu'
+              }
               className="btn-primary text-xs"
             >
               <UtensilsCrossed className="h-4 w-4" />

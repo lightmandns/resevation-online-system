@@ -277,11 +277,17 @@ export const ReservationsPage: React.FC = () => {
                         <UtensilsCrossed className="h-3.5 w-3.5" />
                         Pesan Menu (Pre-Order)
                       </Link>
-                    ) : r.status === 'MenungguPembayaran' || r.status === 'MenungguVerifikasi' ? (
+                    ) : r.status === 'MenungguPembayaran' ||
+                      r.status === 'MenungguVerifikasi' ||
+                      r.status_pembayaran.pelunasan === 'Terkonfirmasi' ? (
                       <button
                         type="button"
                         disabled
-                        title="Selesaikan pembayaran DP terlebih dahulu untuk memesan menu"
+                        title={
+                          r.status_pembayaran.pelunasan === 'Terkonfirmasi'
+                            ? 'Pelunasan menu sudah dibayar'
+                            : 'Selesaikan pembayaran DP terlebih dahulu untuk memesan menu'
+                        }
                         className="btn-primary px-3.5 py-1.5 text-xs"
                       >
                         <UtensilsCrossed className="h-3.5 w-3.5" />
