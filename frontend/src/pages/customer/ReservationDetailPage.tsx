@@ -149,12 +149,22 @@ export const ReservationDetailPage: React.FC = () => {
               Bayar DP / Unggah Bukti
             </Link>
           )}
-          {canPreOrder && (
+          {canPreOrder ? (
             <Link to={`/reservasi/${id}/pesan-menu`} className="btn-primary text-xs">
               <UtensilsCrossed className="h-4 w-4" />
               Pesan Menu (Pre-Order)
             </Link>
-          )}
+          ) : canPayDp ? (
+            <button
+              type="button"
+              disabled
+              title="Selesaikan pembayaran DP terlebih dahulu untuk memesan menu"
+              className="btn-primary text-xs"
+            >
+              <UtensilsCrossed className="h-4 w-4" />
+              Pesan Menu (Pre-Order)
+            </button>
+          ) : null}
           {hasUnpaidAcceptedOrders && (
             <Link to={`/reservasi/${id}/bayar?jenis=Pelunasan`} className="btn-gold text-xs">
               <CreditCard className="h-4 w-4" />

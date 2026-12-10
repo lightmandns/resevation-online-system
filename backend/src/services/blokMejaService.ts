@@ -144,6 +144,8 @@ export const blokMejaService = {
       nominal_dp: Number(row.nominal_dp),
       fasilitas: row.deskripsi,
       foto_url: row.link_foto,
+      status_ketersediaan: row.status_ketersediaan,
+      is_active: row.is_active,
       status: row.availability_status,
     }));
   },

@@ -23,7 +23,9 @@ export interface BlokAvailabilityRow {
   nominal_dp: number;
   deskripsi: string | null;
   link_foto: string | null;
-  availability_status: 'kosong' | 'terisi' | 'ditahan';
+  status_ketersediaan: string;
+  is_active: boolean;
+  availability_status: 'kosong' | 'terisi' | 'ditahan' | 'dinonaktifkan';
 }
 
 export const blokMejaRepository = {
@@ -57,7 +59,7 @@ export const blokMejaRepository = {
   },
 
   /**
-   * E10 — Cek ketersediaan seluruh blok aktif pada slot [jadwalMulai, jadwalSelesai)
+   * E10 — Cek ketersediaan seluruh blok (termasuk yang dinonaktifkan admin) pada slot [jadwalMulai, jadwalSelesai)
    */
   async listAvailability(
     jadwalMulai: Date,
@@ -65,7 +67,7 @@ export const blokMejaRepository = {
   ): Promise<BlokAvailabilityRow[]> {
     const db = await getDb();
 
-    const activeBlocks = await db
+    const allBlocks = await db
       .select({
         blok_id: blokmeja.blok_id,
         nama_blok: blokmeja.nama_blok,
@@ -73,14 +75,15 @@ export const blokMejaRepository = {
         nominal_dp: blokmeja.nominal_dp,
         deskripsi: blokmeja.deskripsi,
         link_foto: blokmeja.link_foto,
+        status_ketersediaan: blokmeja.status_ketersediaan,
+        is_active: blokmeja.is_active,
       })
       .from(blokmeja)
-      .where(eq(blokmeja.is_active, true))
       .orderBy(asc(blokmeja.nama_blok));
 
-    if (activeBlocks.length === 0) return [];
+    if (allBlocks.length === 0) return [];
 
-    const blokIds = activeBlocks.map((b) => b.blok_id);
+    const blokIds = allBlocks.map((b) => b.blok_id);
 
     const overlapping = await db
       .select({
@@ -125,13 +128,16 @@ export const blokMejaRepository = {
       }
     }
 
-    return activeBlocks.map((b) => ({
+    return allBlocks.map((b) => ({
       ...b,
-      availability_status: terisiSet.has(b.blok_id)
-        ? 'terisi'
-        : ditahanSet.has(b.blok_id)
-          ? 'ditahan'
-          : 'kosong',
+      is_active: Boolean(b.is_active),
+      availability_status: !b.is_active
+        ? 'dinonaktifkan'
+        : terisiSet.has(b.blok_id) || b.status_ketersediaan === 'Terisi'
+          ? 'terisi'
+          : ditahanSet.has(b.blok_id) || b.status_ketersediaan === 'Waiting'
+            ? 'ditahan'
+            : 'kosong',
     }));
   },
 
