@@ -5,7 +5,6 @@ import {
   CreditCard,
   Eye,
   FileText,
-  PartyPopper,
   Plus,
   Star,
   UtensilsCrossed,
@@ -107,10 +106,6 @@ export const ReservationsPage: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap gap-2.5">
-          <Link to="/reservasi/baru?layanan=khusus" className="btn-outline text-xs">
-            <PartyPopper className="h-4 w-4 text-gold-600" />
-            Reservasi Acara Khusus
-          </Link>
           <Link to="/reservasi/baru" className="btn-primary text-xs">
             <Plus className="h-4 w-4" />
             Buat Reservasi Reguler
@@ -274,7 +269,7 @@ export const ReservationsPage: React.FC = () => {
                     )}
 
                     {/* Pre-Order Menu CTA — explicitly fixed! */}
-                    {r.aksi_tersedia.pesan_menu && (
+                    {r.aksi_tersedia.pesan_menu ? (
                       <Link
                         to={`/reservasi/${r.reservasi_id}/pesan-menu`}
                         className="btn-primary px-3.5 py-1.5 text-xs"
@@ -282,7 +277,17 @@ export const ReservationsPage: React.FC = () => {
                         <UtensilsCrossed className="h-3.5 w-3.5" />
                         Pesan Menu (Pre-Order)
                       </Link>
-                    )}
+                    ) : r.status === 'MenungguPembayaran' || r.status === 'MenungguVerifikasi' ? (
+                      <button
+                        type="button"
+                        disabled
+                        title="Selesaikan pembayaran DP terlebih dahulu untuk memesan menu"
+                        className="btn-primary px-3.5 py-1.5 text-xs"
+                      >
+                        <UtensilsCrossed className="h-3.5 w-3.5" />
+                        Pesan Menu (Pre-Order)
+                      </button>
+                    ) : null}
 
                     {r.aksi_tersedia.lihat_receipt && (
                       <Link

@@ -46,10 +46,30 @@ const parseTimeToMinutes = (hhmm: string): number => {
   return (Number.isNaN(h) ? 0 : h) * 60 + (Number.isNaN(m) ? 0 : m);
 };
 
+export const MIN_RESERVATION_DURATION_HOURS = 3;
+
+export const parseDurasiJam = (rawDurasi: unknown, defaultHours: number): number => {
+  const minDurasi = Math.max(MIN_RESERVATION_DURATION_HOURS, defaultHours);
+  if (rawDurasi === undefined || rawDurasi === null || String(rawDurasi).trim() === '') {
+    return minDurasi;
+  }
+  const durasi = Number(rawDurasi);
+  if (!Number.isInteger(durasi) || durasi < MIN_RESERVATION_DURATION_HOURS) {
+    throw new ServiceError(
+      422,
+      'ERR-VAL-02',
+      `Lama reservasi minimal ${MIN_RESERVATION_DURATION_HOURS} jam (bilangan bulat).`,
+      'durasi_jam'
+    );
+  }
+  return durasi;
+};
+
 export const validateJadwalOperasional = (
   rawJadwal: unknown,
   jamBuka: string,
-  jamTutup: string
+  jamTutup: string,
+  durasiJam = MIN_RESERVATION_DURATION_HOURS
 ): Date => {
   const str = String(rawJadwal ?? '').trim();
   if (!str) {
@@ -86,6 +106,15 @@ export const validateJadwalOperasional = (
     );
   }
 
+  if (wibMinutes + durasiJam * 60 > tutupMinutes) {
+    throw new ServiceError(
+      422,
+      'ERR-RES-01',
+      `Durasi ${durasiJam} jam melebihi jam operasional (tutup pukul ${jamTutup} WIB).`,
+      'durasi_jam'
+    );
+  }
+
   return parsed;
 };
 
@@ -93,15 +122,17 @@ export const blokMejaService = {
   /**
    * E10 — GET /api/v1/blocks/availability
    */
-  async getAvailability(rawJadwal: unknown) {
+  async getAvailability(rawJadwal: unknown, rawDurasi?: unknown) {
     const settings = await blokMejaRepository.getScheduleSettings();
+    const durasiJam = parseDurasiJam(rawDurasi, settings.durasi_slot_jam);
     const jadwalMulai = validateJadwalOperasional(
       rawJadwal,
       settings.jam_buka,
-      settings.jam_tutup
+      settings.jam_tutup,
+      durasiJam
     );
     const jadwalSelesai = new Date(
-      jadwalMulai.getTime() + settings.durasi_slot_jam * 60 * 60 * 1000
+      jadwalMulai.getTime() + durasiJam * 60 * 60 * 1000
     );
 
     const rows = await blokMejaRepository.listAvailability(jadwalMulai, jadwalSelesai);
@@ -113,6 +144,8 @@ export const blokMejaService = {
       nominal_dp: Number(row.nominal_dp),
       fasilitas: row.deskripsi,
       foto_url: row.link_foto,
+      status_ketersediaan: row.status_ketersediaan,
+      is_active: row.is_active,
       status: row.availability_status,
     }));
   },

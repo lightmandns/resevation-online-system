@@ -621,7 +621,7 @@ export const PaymentPage: React.FC = () => {
               </div>
             </div>
 
-            {detail.reservasi.status === 'Terkonfirmasi' && (
+            {detail.reservasi.status === 'Terkonfirmasi' ? (
               <Link
                 to={`/reservasi/${id}/pesan-menu`}
                 className="btn-outline mt-4 w-full text-xs"
@@ -629,7 +629,18 @@ export const PaymentPage: React.FC = () => {
                 <UtensilsCrossed className="h-4 w-4" />
                 Pesan Menu (Pre-Order)
               </Link>
-            )}
+            ) : detail.reservasi.status === 'MenungguPembayaran' ||
+              detail.reservasi.status === 'MenungguVerifikasi' ? (
+              <button
+                type="button"
+                disabled
+                title="Selesaikan pembayaran DP terlebih dahulu untuk memesan menu"
+                className="btn-outline mt-4 w-full text-xs"
+              >
+                <UtensilsCrossed className="h-4 w-4" />
+                Pesan Menu (Pre-Order)
+              </button>
+            ) : null}
           </div>
         </div>
       </div>

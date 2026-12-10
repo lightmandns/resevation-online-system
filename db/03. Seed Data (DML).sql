@@ -40,11 +40,14 @@ GO
 INSERT INTO dbo.blokmeja (nama_blok, kapasitas, nominal_dp, deskripsi, link_foto, status_ketersediaan, is_active)
 SELECT v.nama_blok, v.kapasitas, v.nominal_dp, v.deskripsi, v.link_foto, N'Tersedia', 1
 FROM (VALUES
-    (N'Blok A - Indoor Reguler', 6,  100000.00, N'Area indoor ber-AC, cocok untuk keluarga kecil atau makan siang santai.', NULL),
-    (N'Blok B - Indoor Tengah',  8,  150000.00, N'Area indoor luas dekat jendela dengan pencahayaan hangat.',              NULL),
-    (N'Blok C - Semi Outdoor',   10, 175000.00, N'Area semi-outdoor dengan nuansa taman, nyaman untuk kumpul sore/malam.',  NULL),
-    (N'Blok VIP 1 - Privat',     16, 300000.00, N'Ruang privat ber-AC lengkap dengan layar presentasi untuk rapat/acara.',  NULL),
-    (N'Blok VIP 2 - Ballroom',   30, 500000.00, N'Ruang besar untuk acara keluarga, arisan, atau gathering perusahaan.',      NULL)
+    (N'Gazebo 1',      6,  150000.00, N'Gazebo kayu teduh di sisi barat dekat area taman, cocok untuk keluarga kecil dengan sirkulasi udara alami.', N'/img/acara-1.png'),
+    (N'Gazebo 2',      8,  175000.00, N'Gazebo lesehan nyaman di tengah deretan taman, ideal untuk kumpul santai bersama sahabat atau keluarga.', N'/img/acara-2.png'),
+    (N'Gazebo 3',      8,  175000.00, N'Gazebo semi-privat dekat musala dan jalur kolam renang, suasana tenang dengan pemandangan hijau.', N'/img/acara-3.png'),
+    (N'Gazebo 2F',     10, 250000.00, N'Gazebo lantai 2 dengan sudut pandang luas menghadap area kolam renang dan taman Mazaya.', N'/img/pool-1.png'),
+    (N'Terrace 1',     6,  125000.00, N'Area teras terbuka di sisi selatan dekat akses masuk, cocok untuk bersantap sore yang santai.', N'/img/mazaya-front.jpg'),
+    (N'Terrace 2',     6,  135000.00, N'Area teras semi-outdoor menghadap taman bundar dan gazebo, nyaman untuk diskusi maupun makan malam.', N'/img/acara-4.png'),
+    (N'Wide Dining 1', 20, 350000.00, N'Ruang makan luas di sisi kiri dekat area parkir, dilengkapi meja panjang untuk rombongan atau arisan.', N'/img/background.png'),
+    (N'Wide Dining 2', 24, 400000.00, N'Ruang makan utama berkapasitas besar di sisi kanan, ideal untuk acara keluarga besar dan gathering.', N'/img/pool-2.png')
 ) AS v(nama_blok, kapasitas, nominal_dp, deskripsi, link_foto)
 WHERE NOT EXISTS (
     SELECT 1 FROM dbo.blokmeja b WHERE b.nama_blok = v.nama_blok

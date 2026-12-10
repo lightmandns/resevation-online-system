@@ -563,7 +563,7 @@ export const SettingsPage: React.FC = () => {
               <label className="label-field">Durasi Slot Reservasi (Jam)</label>
               <input
                 type="number"
-                min={1}
+                min={3}
                 required
                 value={durasiSlot}
                 onChange={(e) => setDurasiSlot(e.target.value)}
