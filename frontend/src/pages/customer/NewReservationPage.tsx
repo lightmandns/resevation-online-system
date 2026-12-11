@@ -178,16 +178,78 @@ export const NewReservationPage: React.FC = () => {
     await fetchBlocksForSchedule(visitDate, visitTime, parsedDuration);
   };
 
-  const handleToggleBlock = (block: BlockAvailability) => {
-    setSelectedBlocks((prev) => {
-      const exists = prev.some((b) => b.blok_id === block.blok_id);
-      return exists ? prev.filter((b) => b.blok_id !== block.blok_id) : [...prev, block];
-    });
-  };
-
   const totalCapacity = selectedBlocks.reduce((sum, b) => sum + Number(b.kapasitas || 0), 0);
   const totalDp = selectedBlocks.reduce((sum, b) => sum + Number(b.nominal_dp || 0), 0);
-  const capacityEnough = totalCapacity >= guestCount;
+  const minRequiredGuests = selectedBlocks.length > 0 ? Math.ceil(totalCapacity * 0.5) : 0;
+  const minSelectedBlockCapacity =
+    selectedBlocks.length > 0
+      ? Math.min(...selectedBlocks.map((b) => Number(b.kapasitas || 0)))
+      : 0;
+
+  const capacityEnough = selectedBlocks.length > 0 && totalCapacity >= guestCount;
+  const meetsMinOccupancy = selectedBlocks.length > 0 && guestCount * 2 >= totalCapacity;
+  const hasRedundantBlock =
+    selectedBlocks.length > 1 && totalCapacity - minSelectedBlockCapacity >= guestCount;
+  const canAddMoreBlocks = totalCapacity < guestCount;
+  const isCapacityValid =
+    selectedBlocks.length > 0 && capacityEnough && meetsMinOccupancy && !hasRedundantBlock;
+
+  const capacityValidationError = (() => {
+    if (selectedBlocks.length === 0) return '';
+    if (!capacityEnough) {
+      return `Total kapasitas blok terpilih (${totalCapacity} orang) belum mencukupi untuk ${guestCount} tamu. Tambahkan blok meja lain.`;
+    }
+    if (hasRedundantBlock) {
+      return `Pilihan blok berlebih untuk ${guestCount} tamu karena kapasitas masih mencukupi jika 1 blok dikurangi. Batalkan blok berlebih terlebih dahulu.`;
+    }
+    if (!meetsMinOccupancy) {
+      return `Jumlah tamu (${guestCount} orang) kurang dari batas minimal 50% kapasitas blok terpilih (minimal ${minRequiredGuests} orang untuk kapasitas ${totalCapacity} orang). Ubah jumlah tamu atau pilih blok lain.`;
+    }
+    return '';
+  })();
+
+  const getBlockAddError = (block: BlockAvailability): string | null => {
+    const alreadySelected = selectedBlocks.some((b) => b.blok_id === block.blok_id);
+    if (alreadySelected) return null;
+
+    if (!canAddMoreBlocks) {
+      return `Kapasitas blok yang dipilih (${totalCapacity} orang) sudah mencukupi untuk ${guestCount} tamu. Penambahan blok tidak diperbolehkan — batalkan blok yang sudah dipilih jika ingin mengganti area.`;
+    }
+
+    const nextBlocks = [...selectedBlocks, block];
+    const nextTotalCapacity = totalCapacity + Number(block.kapasitas || 0);
+    const nextMinBlockCapacity = Math.min(...nextBlocks.map((b) => Number(b.kapasitas || 0)));
+
+    if (nextTotalCapacity >= guestCount) {
+      if (nextBlocks.length > 1 && nextTotalCapacity - nextMinBlockCapacity >= guestCount) {
+        return `Menambahkan ${block.kode || block.nama_blok} (${block.kapasitas} org) membuat kombinasi blok berlebih untuk ${guestCount} tamu. Batalkan blok sebelumnya jika ingin memilih blok ini saja.`;
+      }
+      if (guestCount * 2 < nextTotalCapacity) {
+        const nextMinGuests = Math.ceil(nextTotalCapacity * 0.5);
+        return `${block.kode || block.nama_blok} memiliki kapasitas ${block.kapasitas} orang (total menjadi ${nextTotalCapacity} orang, minimal ${nextMinGuests} tamu atau 50% kapasitas). Tidak sesuai untuk ${guestCount} tamu.`;
+      }
+    }
+
+    return null;
+  };
+
+  const handleToggleBlock = (block: BlockAvailability) => {
+    setErrorMsg('');
+    const exists = selectedBlocks.some((b) => b.blok_id === block.blok_id);
+    if (exists) {
+      setSelectedBlocks((prev) => prev.filter((b) => b.blok_id !== block.blok_id));
+      return;
+    }
+
+    const addError = getBlockAddError(block);
+    if (addError) {
+      setErrorMsg(addError);
+      toast.error(addError);
+      return;
+    }
+
+    setSelectedBlocks((prev) => [...prev, block]);
+  };
 
   const handleCreateRegular = async () => {
     setErrorMsg('');
@@ -204,9 +266,10 @@ export const NewReservationPage: React.FC = () => {
       setErrorMsg('Pilih minimal satu blok meja yang tersedia.');
       return;
     }
-    if (!capacityEnough) {
+    if (!isCapacityValid) {
       setErrorMsg(
-        `Kapasitas blok terpilih (${totalCapacity} orang) belum mencukupi untuk ${guestCount} tamu. Tambahkan blok meja lain.`
+        capacityValidationError ||
+          'Pilihan blok meja belum memenuhi aturan kapasitas reservasi.'
       );
       return;
     }
@@ -433,7 +496,10 @@ export const NewReservationPage: React.FC = () => {
                     min={1}
                     max={500}
                     value={guestCount}
-                    onChange={(e) => setGuestCount(Math.max(1, Number(e.target.value) || 1))}
+                    onChange={(e) => {
+                      setGuestCount(Math.max(1, Number(e.target.value) || 1));
+                      setErrorMsg('');
+                    }}
                     required
                     className="input-field pl-10"
                   />
@@ -469,6 +535,9 @@ export const NewReservationPage: React.FC = () => {
                 blocks={blocks}
                 selectedIds={selectedBlocks.map((b) => b.blok_id)}
                 onToggleBlock={handleToggleBlock}
+                guestCount={guestCount}
+                canAddMoreBlocks={canAddMoreBlocks}
+                getBlockAddError={getBlockAddError}
               />
 
               {/* Step 3: Booking Confirmation Summary */}
@@ -491,8 +560,9 @@ export const NewReservationPage: React.FC = () => {
                       <span>·</span>
                       <span>
                         Kapasitas terpilih:{' '}
-                        <strong className={capacityEnough ? 'text-emerald-300' : 'text-amber-300'}>
-                          {totalCapacity} / {guestCount} tamu
+                        <strong className={isCapacityValid ? 'text-emerald-300' : 'text-amber-300'}>
+                          {totalCapacity} kursi untuk {guestCount} tamu
+                          {selectedBlocks.length > 0 ? ` (min. ${minRequiredGuests} tamu)` : ''}
                         </strong>
                       </span>
                       <span>·</span>
@@ -501,6 +571,17 @@ export const NewReservationPage: React.FC = () => {
                         <strong className="text-gold-300">{formatCurrency(totalDp)}</strong>
                       </span>
                     </div>
+                    {selectedBlocks.length > 0 && capacityValidationError && (
+                      <div className="mt-2 flex items-start gap-2 rounded-xl border border-amber-300/40 bg-amber-500/15 px-3 py-2 text-xs text-amber-100">
+                        <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
+                        <span>{capacityValidationError}</span>
+                      </div>
+                    )}
+                    {isCapacityValid && (
+                      <p className="text-xs font-semibold text-emerald-300">
+                        ✓ Kapasitas blok mencukupi dan memenuhi batas minimal 50% tamu. Penambahan blok dikunci.
+                      </p>
+                    )}
                     <p className="text-[11px] text-cream-100/75">
                       Catatan: Jadwal &amp; jam reservasi yang sudah dibuat bersifat final dan tidak
                       dapat diubah oleh pihak mana pun. Blok meja ditahan sementara hingga
@@ -511,7 +592,7 @@ export const NewReservationPage: React.FC = () => {
                   <button
                     type="button"
                     onClick={handleCreateRegular}
-                    disabled={submitting || selectedBlocks.length === 0 || !capacityEnough}
+                    disabled={submitting || !isCapacityValid}
                     className="btn-gold shrink-0 px-7 py-3.5"
                   >
                     {submitting ? 'Memproses Reservasi...' : 'Konfirmasi & Lanjut Bayar DP'}

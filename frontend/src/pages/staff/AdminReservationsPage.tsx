@@ -17,6 +17,8 @@ import {
   normalizeMenuItem,
   shortCode,
   toWibIso,
+  formatWhatsAppInput,
+  normalizeWhatsAppSubmit,
 } from '../../utils/format';
 import { PageTransition } from '../../components/ui/Reveal';
 import { StatusBadge } from '../../components/ui/StatusBadge';
@@ -172,7 +174,7 @@ export const AdminReservationsPage: React.FC = () => {
 
       await api.post('/admin/reservations/special', {
         nama_pemesan: spNama.trim(),
-        nomor_whatsapp: spWa.trim(),
+        nomor_whatsapp: normalizeWhatsAppSubmit(spWa),
         email_pemesan: spEmail.trim() || undefined,
         jenis_acara: spAcara.trim(),
         jadwal_reservasi: toWibIso(spDate, spTime),
@@ -545,10 +547,12 @@ export const AdminReservationsPage: React.FC = () => {
               <label className="label-field">Nomor WhatsApp</label>
               <input
                 type="tel"
+                inputMode="numeric"
                 required
                 value={spWa}
-                onChange={(e) => setSpWa(e.target.value)}
-                placeholder="0812xxxxxxxx"
+                onChange={(e) => setSpWa(formatWhatsAppInput(e.target.value))}
+                onBlur={() => setSpWa((prev) => normalizeWhatsAppSubmit(prev))}
+                placeholder="0812xxxxxxxx atau 62812..."
                 className="input-field"
               />
             </div>

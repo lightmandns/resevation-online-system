@@ -172,7 +172,6 @@ export const reservasiService = {
         row.status_reservasi === 'Terkonfirmasi' || row.status_reservasi === 'Selesai';
       const beriUlasan =
         row.status_reservasi === 'Selesai' &&
-        jadwalMs < nowMs &&
         !Boolean(row.has_review);
 
       return {

@@ -17,7 +17,11 @@ import {
 import { api, ApiError } from '../../lib/api';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
-import { getDefaultRouteForRole } from '../../utils/format';
+import {
+  formatWhatsAppInput,
+  getDefaultRouteForRole,
+  normalizeWhatsAppSubmit,
+} from '../../utils/format';
 import { PageTransition } from '../../components/ui/Reveal';
 
 const AuthShell: React.FC<{
@@ -83,11 +87,15 @@ const AuthShell: React.FC<{
 );
 
 export const LoginPage: React.FC = () => {
+  const [searchParams] = useSearchParams();
   const { login } = useAuth();
   const toast = useToast();
   const navigate = useNavigate();
 
-  const [email, setEmail] = useState('');
+  const initialEmail = searchParams.get('email') ?? '';
+  const alreadyRegisteredNotice = searchParams.get('registered') === '1';
+
+  const [email, setEmail] = useState(initialEmail);
   const [password, setPassword] = useState('');
   const [rememberMe, setRememberMe] = useState(false);
   const [showPass, setShowPass] = useState(false);
@@ -120,6 +128,12 @@ export const LoginPage: React.FC = () => {
       subtitle="Gunakan email dan password terdaftar untuk melanjutkan reservasi atau mengelola operasional."
     >
       <form onSubmit={handleSubmit} className="space-y-4">
+        {alreadyRegisteredNotice && (
+          <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-medium text-amber-800">
+            Email ini sudah terdaftar dan terverifikasi. Silakan masukkan password Anda untuk masuk.
+          </div>
+        )}
+
         <div>
           <label className="label-field" htmlFor="login-email">
             Alamat Email
@@ -222,6 +236,12 @@ export const RegisterPage: React.FC = () => {
   const initialVerifyEmail = searchParams.get('verify') ?? '';
 
   const [step, setStep] = useState<'form' | 'otp'>(initialVerifyEmail ? 'otp' : 'form');
+  const [isExistingUnverified, setIsExistingUnverified] = useState(Boolean(initialVerifyEmail));
+  const [otpNotice, setOtpNotice] = useState<string>(
+    initialVerifyEmail
+      ? 'Akun Anda sudah terdaftar tetapi belum terverifikasi. Masukkan kode OTP yang masih berlaku atau klik Kirim Ulang Kode OTP.'
+      : ''
+  );
   const [nama, setNama] = useState('');
   const [email, setEmail] = useState(initialVerifyEmail);
   const [noWhatsapp, setNoWhatsapp] = useState('');
@@ -258,19 +278,53 @@ export const RegisterPage: React.FC = () => {
       return;
     }
 
+    const normalizedWa = normalizeWhatsAppSubmit(noWhatsapp);
+    if (!/^62\d{8,13}$/.test(normalizedWa)) {
+      setErrorMsg('Masukkan nomor WhatsApp yang valid (10-15 digit, otomatis berawalan 62).');
+      return;
+    }
+
     setSubmitting(true);
     try {
-      await api.post('/auth/register', {
+      const res = await api.post<{
+        account_status?: 'created' | 'unverified';
+        has_active_otp?: boolean;
+        resend_cooldown_seconds?: number;
+      }>('/auth/register', {
         nama: nama.trim(),
         email: email.trim(),
-        no_whatsapp: noWhatsapp.trim(),
+        no_whatsapp: normalizedWa,
         password,
         konfirmasi_password: konfirmasiPassword,
       });
+
+      if (res.data?.account_status === 'unverified') {
+        const noticeMsg =
+          res.message ||
+          (res.data.has_active_otp
+            ? 'Akun dengan email ini sudah terdaftar tetapi belum terverifikasi. Masukkan kode OTP sebelumnya atau kirim ulang OTP.'
+            : 'Akun dengan email ini sudah terdaftar tetapi belum terverifikasi dan OTP sebelumnya sudah kedaluwarsa. Klik Kirim Ulang Kode OTP.');
+        setIsExistingUnverified(true);
+        setOtpNotice(noticeMsg);
+        setResendCooldown(Math.max(0, Number(res.data.resend_cooldown_seconds ?? 0)));
+        toast.info('Akun sudah terdaftar tetapi belum terverifikasi. Lanjutkan verifikasi OTP.');
+        setStep('otp');
+        return;
+      }
+
+      setIsExistingUnverified(false);
+      setOtpNotice('');
       toast.success('Kode OTP verifikasi 6 digit telah dikirim ke email Anda.');
       setStep('otp');
-      setResendCooldown(60);
+      setResendCooldown(Math.max(0, Number(res.data?.resend_cooldown_seconds ?? 60)));
     } catch (err) {
+      if (err instanceof ApiError && err.code === 'ERR-REG-EXISTS') {
+        toast.info('Email sudah terdaftar dan terverifikasi. Silakan masuk dengan akun Anda.');
+        navigate(`/login?email=${encodeURIComponent(email.trim())}&registered=1`, {
+          replace: true,
+        });
+        return;
+      }
       setErrorMsg(err instanceof Error ? err.message : 'Gagal mendaftarkan akun.');
     } finally {
       setSubmitting(false);
@@ -293,7 +347,7 @@ export const RegisterPage: React.FC = () => {
         otp: cleanOtp,
       });
 
-      if (password) {
+      if (!isExistingUnverified && password) {
         try {
           await login(email.trim(), password, false);
           toast.success(`Email terverifikasi! Selamat datang, ${nama.trim() || 'Pelanggan'}!`);
@@ -304,8 +358,15 @@ export const RegisterPage: React.FC = () => {
         }
       }
       toast.success('Email berhasil diverifikasi! Silakan masuk dengan akun Anda.');
-      navigate('/login', { replace: true });
+      navigate(`/login?email=${encodeURIComponent(email.trim())}`, { replace: true });
     } catch (err) {
+      if (err instanceof ApiError && err.code === 'ERR-REG-EXISTS') {
+        toast.info('Akun Anda sudah terverifikasi. Silakan langsung masuk.');
+        navigate(`/login?email=${encodeURIComponent(email.trim())}&registered=1`, {
+          replace: true,
+        });
+        return;
+      }
       setErrorMsg(err instanceof Error ? err.message : 'Kode OTP tidak valid atau kedaluwarsa.');
     } finally {
       setSubmitting(false);
@@ -317,10 +378,27 @@ export const RegisterPage: React.FC = () => {
     setErrorMsg('');
     setResending(true);
     try {
-      await api.post('/auth/resend-otp', { email: email.trim() });
+      const res = await api.post<{ resend_cooldown_seconds?: number }>('/auth/resend-otp', {
+        email: email.trim(),
+      });
+      setOtp('');
+      setOtpNotice('Kode OTP baru telah dikirim ke email Anda. Kode OTP lama sudah tidak berlaku.');
       toast.success('Kode OTP baru telah dikirim ke email Anda.');
-      setResendCooldown(60);
+      setResendCooldown(Math.max(1, Number(res.data?.resend_cooldown_seconds ?? 60)));
     } catch (err) {
+      if (err instanceof ApiError && err.code === 'ERR-REG-EXISTS') {
+        toast.info('Akun Anda sudah terverifikasi. Silakan langsung masuk.');
+        navigate(`/login?email=${encodeURIComponent(email.trim())}&registered=1`, {
+          replace: true,
+        });
+        return;
+      }
+      if (err instanceof ApiError && err.code === 'ERR-OTP-COOLDOWN') {
+        const match = err.message.match(/(\d+)\s*detik/i);
+        if (match) {
+          setResendCooldown(Number(match[1]));
+        }
+      }
       setErrorMsg(err instanceof Error ? err.message : 'Gagal mengirim ulang kode OTP.');
     } finally {
       setResending(false);
@@ -335,8 +413,14 @@ export const RegisterPage: React.FC = () => {
       >
         <form onSubmit={handleVerifyOtp} className="space-y-4">
           <div className="rounded-2xl border border-sage-200 bg-white px-4 py-3.5 text-xs text-sage-700">
-            Kode OTP dikirim ke: <strong className="text-sage-900">{email}</strong>
+            Verifikasi untuk email: <strong className="text-sage-900">{email}</strong>
           </div>
+
+          {otpNotice && (
+            <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-medium text-amber-800">
+              {otpNotice}
+            </div>
+          )}
 
           {!initialVerifyEmail ? null : (
             <div>
@@ -463,9 +547,11 @@ export const RegisterPage: React.FC = () => {
               <input
                 id="reg-wa"
                 type="tel"
+                inputMode="numeric"
                 required
                 value={noWhatsapp}
-                onChange={(e) => setNoWhatsapp(e.target.value)}
+                onChange={(e) => setNoWhatsapp(formatWhatsAppInput(e.target.value))}
+                onBlur={() => setNoWhatsapp((prev) => normalizeWhatsAppSubmit(prev))}
                 placeholder="0812xxxxxxxx atau 62812..."
                 className="input-field pl-10"
               />
@@ -551,20 +637,31 @@ export const RegisterPage: React.FC = () => {
 
 export const ForgotPasswordPage: React.FC = () => {
   const toast = useToast();
+  const navigate = useNavigate();
   const [email, setEmail] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [submitted, setSubmitted] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [needsVerification, setNeedsVerification] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
+    setNeedsVerification(false);
     setSubmitting(true);
     try {
-      await api.post('/auth/password/forgot', { email: email.trim() });
-      setSubmitted(true);
+      const res = await api.post<{ resend_cooldown_seconds?: number }>('/auth/password/forgot', {
+        email: email.trim(),
+      });
+      const cooldown = Math.max(0, Number(res.data?.resend_cooldown_seconds ?? 60));
       toast.success('Kode OTP reset password telah dikirim ke email Anda.');
+      navigate(
+        `/reset-password?email=${encodeURIComponent(email.trim())}&cooldown=${cooldown}`,
+        { replace: true }
+      );
     } catch (err) {
+      if (err instanceof ApiError && err.code === 'ERR-AUTH-04') {
+        setNeedsVerification(true);
+      }
       setErrorMsg(err instanceof Error ? err.message : 'Gagal mengirim kode OTP reset password.');
     } finally {
       setSubmitting(false);
@@ -574,47 +671,202 @@ export const ForgotPasswordPage: React.FC = () => {
   return (
     <AuthShell
       title="Lupa Password"
-      subtitle="Masukkan email akun Anda untuk menerima kode OTP 6 digit pengaturan ulang password."
+      subtitle="Masukkan email akun terdaftar Anda untuk menerima kode OTP 6 digit pengaturan ulang password."
     >
-      {submitted ? (
-        <div className="space-y-4 rounded-2xl border border-emerald-200 bg-emerald-50 p-5 text-sm text-emerald-900">
-          <div className="flex items-center gap-2 font-bold">
-            <CheckCircle2 className="h-5 w-5 text-emerald-700" />
-            Kode OTP Terkirim
-          </div>
-          <p className="text-xs leading-relaxed text-emerald-800">
-            Jika email <strong>{email}</strong> terdaftar dan aktif, kode OTP 6 digit telah dikirim
-            ke kotak masuk (atau folder Spam) Anda dan berlaku selama <strong>10 menit</strong>.
-          </p>
-          <div className="flex flex-wrap gap-3 pt-1">
-            <Link
-              to={`/reset-password?email=${encodeURIComponent(email.trim())}`}
-              className="btn-primary text-xs"
-            >
-              Masukkan Kode OTP
-              <ArrowRight className="h-3.5 w-3.5" />
-            </Link>
-            <Link to="/login" className="btn-outline text-xs">
-              Kembali ke Login
-            </Link>
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <div>
+          <label className="label-field" htmlFor="forgot-email">
+            Email Terdaftar
+          </label>
+          <div className="relative">
+            <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-sage-500" />
+            <input
+              id="forgot-email"
+              type="email"
+              required
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="nama@gmail.com"
+              className="input-field pl-10"
+            />
           </div>
         </div>
-      ) : (
-        <form onSubmit={handleSubmit} className="space-y-4">
+
+        {errorMsg && (
+          <div className="space-y-2.5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium text-red-700">
+            <p>{errorMsg}</p>
+            {needsVerification && email.trim() && (
+              <Link
+                to={`/register?verify=${encodeURIComponent(email.trim())}`}
+                className="inline-flex items-center gap-1.5 rounded-full bg-sage-800 px-3.5 py-1.5 text-[11px] font-bold text-cream-50 hover:bg-sage-900"
+              >
+                <ShieldCheck className="h-3.5 w-3.5" />
+                Verifikasi Email Sekarang
+              </Link>
+            )}
+          </div>
+        )}
+
+        <button type="submit" disabled={submitting} className="btn-primary w-full py-3">
+          {submitting ? 'Mengirim Kode OTP...' : 'Kirim Kode OTP ke Email'}
+          {!submitting && <ArrowRight className="h-4 w-4" />}
+        </button>
+
+        <div className="pt-2 text-xs">
+          <Link
+            to="/login"
+            className="inline-flex items-center gap-1 font-semibold text-sage-700 hover:text-sage-900"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            Kembali ke Login
+          </Link>
+        </div>
+      </form>
+    </AuthShell>
+  );
+};
+
+export const ResetPasswordPage: React.FC = () => {
+  const [searchParams] = useSearchParams();
+  const toast = useToast();
+  const navigate = useNavigate();
+
+  const email = (searchParams.get('email') ?? '').trim();
+  const initialCooldown = Math.max(0, Number(searchParams.get('cooldown') ?? 0) || 0);
+
+  const [step, setStep] = useState<'otp' | 'password'>('otp');
+  const [otp, setOtp] = useState('');
+  const [password, setPassword] = useState('');
+  const [konfirmasiPassword, setKonfirmasiPassword] = useState('');
+  const [resendCooldown, setResendCooldown] = useState(initialCooldown);
+  const [resending, setResending] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
+
+  useEffect(() => {
+    if (!email) {
+      navigate('/forgot-password', { replace: true });
+    }
+  }, [email, navigate]);
+
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const timer = window.setInterval(() => {
+      setResendCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [resendCooldown]);
+
+  const hasMinLen = password.length >= 8;
+  const hasUpper = /[A-Z]/.test(password);
+  const hasDigit = /[0-9]/.test(password);
+
+  const handleVerifyOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg('');
+    const cleanOtp = otp.replace(/\D/g, '').slice(0, 6);
+    if (cleanOtp.length !== 6) {
+      setErrorMsg('Masukkan kode OTP 6 digit angka yang dikirim ke email Anda.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      await api.post('/auth/password/verify-otp', {
+        email,
+        otp: cleanOtp,
+      });
+      setOtp(cleanOtp);
+      toast.success('Kode OTP valid! Silakan masukkan password baru Anda.');
+      setStep('password');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Kode OTP tidak valid atau kedaluwarsa.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleResendOtp = async () => {
+    if (resendCooldown > 0 || resending || !email) return;
+    setErrorMsg('');
+    setResending(true);
+    try {
+      const res = await api.post<{ resend_cooldown_seconds?: number }>('/auth/password/forgot', {
+        email,
+      });
+      setOtp('');
+      toast.success('Kode OTP baru telah dikirim ke email Anda.');
+      setResendCooldown(Math.max(1, Number(res.data?.resend_cooldown_seconds ?? 60)));
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'ERR-OTP-COOLDOWN') {
+        const match = err.message.match(/(\d+)\s*detik/i);
+        if (match) setResendCooldown(Number(match[1]));
+      }
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal mengirim ulang kode OTP.');
+    } finally {
+      setResending(false);
+    }
+  };
+
+  const handleResetPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg('');
+
+    if (!hasMinLen || !hasUpper || !hasDigit) {
+      setErrorMsg('Password minimal 8 karakter dengan minimal 1 huruf kapital dan 1 angka.');
+      return;
+    }
+    if (password !== konfirmasiPassword) {
+      setErrorMsg('Konfirmasi password tidak cocok.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      await api.post('/auth/password/reset', {
+        email,
+        otp: otp.trim(),
+        password,
+        konfirmasi_password: konfirmasiPassword,
+      });
+      toast.success('Password berhasil diperbarui. Silakan masuk dengan password baru Anda.');
+      navigate(`/login?email=${encodeURIComponent(email)}`, { replace: true });
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal memperbarui password.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  if (!email) return null;
+
+  if (step === 'otp') {
+    return (
+      <AuthShell
+        title="Verifikasi Kode OTP"
+        subtitle="Masukkan kode OTP 6 digit yang telah dikirimkan ke email Anda sebelum membuat password baru (berlaku 10 menit)."
+      >
+        <form onSubmit={handleVerifyOtp} className="space-y-4">
+          <div className="rounded-2xl border border-sage-200 bg-white px-4 py-3.5 text-xs text-sage-700">
+            Kode OTP reset password dikirim ke: <strong className="text-sage-900">{email}</strong>
+          </div>
+
           <div>
-            <label className="label-field" htmlFor="forgot-email">
-              Email Terdaftar
+            <label className="label-field" htmlFor="reset-otp">
+              Kode OTP (6 Digit)
             </label>
             <div className="relative">
-              <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-sage-500" />
+              <KeyRound className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-sage-500" />
               <input
-                id="forgot-email"
-                type="email"
+                id="reset-otp"
+                type="text"
+                inputMode="numeric"
+                maxLength={6}
                 required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="nama@gmail.com"
-                className="input-field pl-10"
+                value={otp}
+                onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                placeholder="123456"
+                className="input-field pl-10 text-center font-mono text-lg tracking-[0.45em]"
               />
             </div>
           </div>
@@ -626,106 +878,42 @@ export const ForgotPasswordPage: React.FC = () => {
           )}
 
           <button type="submit" disabled={submitting} className="btn-primary w-full py-3">
-            {submitting ? 'Mengirim Kode OTP...' : 'Kirim Kode OTP ke Email'}
+            {submitting ? 'Memverifikasi OTP...' : 'Verifikasi Kode OTP'}
+            {!submitting && <ArrowRight className="h-4 w-4" />}
           </button>
 
-          <div className="flex items-center justify-between pt-2 text-xs">
-            <Link
-              to="/login"
-              className="inline-flex items-center gap-1 font-semibold text-sage-700 hover:text-sage-900"
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 text-xs">
+            <button
+              type="button"
+              onClick={handleResendOtp}
+              disabled={resendCooldown > 0 || resending}
+              className="inline-flex items-center gap-1.5 font-bold text-gold-700 hover:text-sage-900 disabled:opacity-50"
             >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              Kembali ke Login
-            </Link>
-            <Link to="/reset-password" className="font-semibold text-gold-700 hover:underline">
-              Sudah punya kode OTP?
+              <RefreshCw className={`h-3.5 w-3.5 ${resending ? 'animate-spin' : ''}`} />
+              {resendCooldown > 0
+                ? `Kirim ulang OTP (${resendCooldown}d)`
+                : resending
+                  ? 'Mengirim...'
+                  : 'Kirim Ulang Kode OTP'}
+            </button>
+            <Link to="/forgot-password" className="font-semibold text-sage-700 hover:underline">
+              Ganti Email
             </Link>
           </div>
         </form>
-      )}
-    </AuthShell>
-  );
-};
-
-export const ResetPasswordPage: React.FC = () => {
-  const [searchParams] = useSearchParams();
-  const toast = useToast();
-  const navigate = useNavigate();
-
-  const [email, setEmail] = useState(searchParams.get('email') ?? '');
-  const [otp, setOtp] = useState(searchParams.get('otp') ?? searchParams.get('token') ?? '');
-  const [password, setPassword] = useState('');
-  const [konfirmasiPassword, setKonfirmasiPassword] = useState('');
-  const [submitting, setSubmitting] = useState(false);
-  const [errorMsg, setErrorMsg] = useState('');
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setErrorMsg('');
-    if (password !== konfirmasiPassword) {
-      setErrorMsg('Konfirmasi password tidak cocok.');
-      return;
-    }
-
-    setSubmitting(true);
-    try {
-      await api.post('/auth/password/reset', {
-        email: email.trim(),
-        otp: otp.trim(),
-        password,
-        konfirmasi_password: konfirmasiPassword,
-      });
-      toast.success('Password berhasil diperbarui. Silakan masuk kembali.');
-      navigate('/login');
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Gagal memperbarui password.');
-    } finally {
-      setSubmitting(false);
-    }
-  };
+      </AuthShell>
+    );
+  }
 
   return (
     <AuthShell
-      title="Atur Ulang Password"
-      subtitle="Masukkan alamat email, kode OTP 6 digit dari email Anda, dan password baru."
+      title="Buat Password Baru"
+      subtitle="Kode OTP Anda telah terverifikasi. Silakan masukkan password baru untuk akun Anda."
     >
-      <form onSubmit={handleSubmit} className="space-y-4">
-        <div>
-          <label className="label-field" htmlFor="reset-email">
-            Alamat Email
-          </label>
-          <div className="relative">
-            <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-sage-500" />
-            <input
-              id="reset-email"
-              type="email"
-              required
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="nama@gmail.com"
-              className="input-field pl-10"
-            />
-          </div>
-        </div>
-
-        <div>
-          <label className="label-field" htmlFor="reset-otp">
-            Kode OTP (6 Digit)
-          </label>
-          <div className="relative">
-            <KeyRound className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-sage-500" />
-            <input
-              id="reset-otp"
-              type="text"
-              inputMode="numeric"
-              maxLength={6}
-              required
-              value={otp}
-              onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
-              placeholder="123456"
-              className="input-field pl-10 font-mono text-base tracking-[0.35em]"
-            />
-          </div>
+      <form onSubmit={handleResetPassword} className="space-y-4">
+        <div className="flex items-center gap-2 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-800">
+          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700" />
+          <span>OTP terverifikasi untuk akun {email}</span>
         </div>
 
         <div>
@@ -756,6 +944,30 @@ export const ResetPasswordPage: React.FC = () => {
             placeholder="Ulangi password baru"
             className="input-field"
           />
+        </div>
+
+        <div className="flex flex-wrap gap-2 text-[11px]">
+          <span
+            className={`rounded-full px-2.5 py-1 font-semibold ${
+              hasMinLen ? 'bg-emerald-100 text-emerald-800' : 'bg-cream-200 text-sage-600'
+            }`}
+          >
+            {hasMinLen ? '✓' : '•'} Min. 8 karakter
+          </span>
+          <span
+            className={`rounded-full px-2.5 py-1 font-semibold ${
+              hasUpper ? 'bg-emerald-100 text-emerald-800' : 'bg-cream-200 text-sage-600'
+            }`}
+          >
+            {hasUpper ? '✓' : '•'} 1 Huruf Kapital
+          </span>
+          <span
+            className={`rounded-full px-2.5 py-1 font-semibold ${
+              hasDigit ? 'bg-emerald-100 text-emerald-800' : 'bg-cream-200 text-sage-600'
+            }`}
+          >
+            {hasDigit ? '✓' : '•'} 1 Angka
+          </span>
         </div>
 
         {errorMsg && (

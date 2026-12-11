@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlertCircle,
   Ban,
   Check,
   CheckCircle2,
@@ -18,6 +19,9 @@ interface FloorplanMapProps {
   selectedIds: string[];
   onToggleBlock: (block: BlockAvailability) => void;
   interactive?: boolean;
+  guestCount?: number;
+  canAddMoreBlocks?: boolean;
+  getBlockAddError?: (block: BlockAvailability) => string | null;
 }
 
 /**
@@ -94,6 +98,9 @@ export const FloorplanMap: React.FC<FloorplanMapProps> = ({
   selectedIds,
   onToggleBlock,
   interactive = true,
+  guestCount,
+  canAddMoreBlocks = true,
+  getBlockAddError,
 }) => {
   const [activeBlock, setActiveBlock] = useState<BlockAvailability | null>(null);
   const [hoveredKey, setHoveredKey] = useState<string | null>(null);
@@ -118,6 +125,10 @@ export const FloorplanMap: React.FC<FloorplanMapProps> = ({
 
   const activeIsOpen = activeBlock ? isBlockOpen(activeBlock) : false;
   const activeIsSelected = activeBlock ? selectedIds.includes(activeBlock.blok_id) : false;
+  const activeAddError =
+    activeBlock && activeIsOpen && !activeIsSelected && getBlockAddError
+      ? getBlockAddError(activeBlock)
+      : null;
 
   const handleOpenPopup = (block: BlockAvailability | undefined) => {
     if (!block) return;
@@ -590,6 +601,9 @@ export const FloorplanMap: React.FC<FloorplanMapProps> = ({
                 if (!block) return null;
                 const open = isBlockOpen(block);
                 const selected = selectedIds.includes(block.blok_id);
+                const addBlocked =
+                  open && !selected && getBlockAddError ? Boolean(getBlockAddError(block)) : false;
+                const minGuests = Math.ceil(block.kapasitas * 0.5);
                 return (
                   <button
                     key={block.blok_id}
@@ -598,27 +612,39 @@ export const FloorplanMap: React.FC<FloorplanMapProps> = ({
                     className={`flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-left text-xs transition-all ${
                       selected
                         ? 'border-gold-500 bg-gold-50 ring-1 ring-gold-400/50'
-                        : open
-                          ? 'border-cream-300 bg-white hover:border-gold-400 hover:bg-cream-50'
-                          : 'border-dashed border-stone-300 bg-stone-100/80 text-stone-600'
+                        : !open
+                          ? 'border-dashed border-stone-300 bg-stone-100/80 text-stone-600'
+                          : addBlocked
+                            ? 'border-cream-300 bg-cream-50/70 opacity-75 hover:border-amber-400'
+                            : 'border-cream-300 bg-white hover:border-gold-400 hover:bg-cream-50'
                     }`}
                   >
                     <div className="min-w-0">
                       <p className="truncate font-bold text-sage-900">{slot.label}</p>
                       <p className="text-[11px] text-sage-600">
-                        {block.kapasitas} org · {formatCurrency(block.nominal_dp)}
+                        {minGuests}–{block.kapasitas} org · {formatCurrency(block.nominal_dp)}
                       </p>
                     </div>
                     <span
                       className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
                         selected
                           ? 'bg-gold-500 text-sage-900'
-                          : open
-                            ? 'bg-emerald-100 text-emerald-800'
-                            : 'bg-stone-200 text-stone-700'
+                          : !open
+                            ? 'bg-stone-200 text-stone-700'
+                            : addBlocked
+                              ? 'bg-amber-100 text-amber-800'
+                              : 'bg-emerald-100 text-emerald-800'
                       }`}
                     >
-                      {selected ? 'Dipilih' : open ? 'Tersedia' : getBlockStatusLabel(block)}
+                      {selected
+                        ? 'Dipilih'
+                        : !open
+                          ? getBlockStatusLabel(block)
+                          : addBlocked
+                            ? !canAddMoreBlocks
+                              ? 'Kapasitas Cukup'
+                              : 'Tidak Sesuai'
+                            : 'Tersedia'}
                     </span>
                   </button>
                 );
@@ -628,6 +654,9 @@ export const FloorplanMap: React.FC<FloorplanMapProps> = ({
               {extraBlocks.map((block) => {
                 const open = isBlockOpen(block);
                 const selected = selectedIds.includes(block.blok_id);
+                const addBlocked =
+                  open && !selected && getBlockAddError ? Boolean(getBlockAddError(block)) : false;
+                const minGuests = Math.ceil(block.kapasitas * 0.5);
                 const label = block.kode || block.nama_blok || 'Blok Meja';
                 return (
                   <button
@@ -637,27 +666,39 @@ export const FloorplanMap: React.FC<FloorplanMapProps> = ({
                     className={`flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-left text-xs transition-all ${
                       selected
                         ? 'border-gold-500 bg-gold-50 ring-1 ring-gold-400/50'
-                        : open
-                          ? 'border-cream-300 bg-white hover:border-gold-400 hover:bg-cream-50'
-                          : 'border-dashed border-stone-300 bg-stone-100/80 text-stone-600'
+                        : !open
+                          ? 'border-dashed border-stone-300 bg-stone-100/80 text-stone-600'
+                          : addBlocked
+                            ? 'border-cream-300 bg-cream-50/70 opacity-75 hover:border-amber-400'
+                            : 'border-cream-300 bg-white hover:border-gold-400 hover:bg-cream-50'
                     }`}
                   >
                     <div className="min-w-0">
                       <p className="truncate font-bold text-sage-900">{label}</p>
                       <p className="text-[11px] text-sage-600">
-                        {block.kapasitas} org · {formatCurrency(block.nominal_dp)}
+                        {minGuests}–{block.kapasitas} org · {formatCurrency(block.nominal_dp)}
                       </p>
                     </div>
                     <span
                       className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
                         selected
                           ? 'bg-gold-500 text-sage-900'
-                          : open
-                            ? 'bg-emerald-100 text-emerald-800'
-                            : 'bg-stone-200 text-stone-700'
+                          : !open
+                            ? 'bg-stone-200 text-stone-700'
+                            : addBlocked
+                              ? 'bg-amber-100 text-amber-800'
+                              : 'bg-emerald-100 text-emerald-800'
                       }`}
                     >
-                      {selected ? 'Dipilih' : open ? 'Tersedia' : getBlockStatusLabel(block)}
+                      {selected
+                        ? 'Dipilih'
+                        : !open
+                          ? getBlockStatusLabel(block)
+                          : addBlocked
+                            ? !canAddMoreBlocks
+                              ? 'Kapasitas Cukup'
+                              : 'Tidak Sesuai'
+                            : 'Tersedia'}
                     </span>
                   </button>
                 );
@@ -700,8 +741,10 @@ export const FloorplanMap: React.FC<FloorplanMapProps> = ({
           <div className="flex items-start gap-2.5 rounded-2xl border border-cream-300 bg-cream-50/80 px-4 py-3 text-xs text-sage-600">
             <Info className="mt-0.5 h-4 w-4 shrink-0 text-gold-600" />
             <span>
-              Anda dapat memilih lebih dari satu blok jika jumlah tamu melebihi kapasitas satu area.
-              Blok yang diarsir tidak dapat dipilih karena sedang terisi, ditahan, atau dinonaktifkan.
+              Total kapasitas blok harus mencukupi jumlah tamu dengan minimal 50% kapasitas terisi
+              {guestCount ? ` (saat ini ${guestCount} tamu)` : ''}. Penambahan blok lain hanya
+              diperbolehkan jika kapasitas terpilih belum mencukupi. Blok yang diarsir tidak dapat
+              dipilih karena sedang terisi, ditahan, atau dinonaktifkan.
             </span>
           </div>
         </div>
@@ -757,11 +800,11 @@ export const FloorplanMap: React.FC<FloorplanMapProps> = ({
             <div className="grid grid-cols-2 gap-3">
               <div className="rounded-2xl border border-cream-200 bg-white p-3.5">
                 <span className="text-[10px] font-extrabold uppercase tracking-wider text-sage-500">
-                  Kapasitas Maksimal
+                  Kapasitas (Min. 50% Terisi)
                 </span>
                 <p className="mt-1 flex items-center gap-1.5 text-sm font-bold text-sage-900">
                   <Users className="h-4 w-4 text-gold-600" />
-                  {activeBlock.kapasitas} orang
+                  {Math.ceil(activeBlock.kapasitas * 0.5)} – {activeBlock.kapasitas} orang
                 </p>
               </div>
               <div className="rounded-2xl border border-cream-200 bg-white p-3.5">
@@ -793,6 +836,14 @@ export const FloorplanMap: React.FC<FloorplanMapProps> = ({
               </div>
             )}
 
+            {/* Capacity Rule Restriction Notice */}
+            {activeIsOpen && !activeIsSelected && activeAddError && (
+              <div className="flex items-start gap-2.5 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-medium text-amber-800">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                <span>{activeAddError}</span>
+              </div>
+            )}
+
             {/* Actions */}
             <div className="flex flex-wrap justify-end gap-2 border-t border-cream-200 pt-3">
               <button
@@ -807,6 +858,7 @@ export const FloorplanMap: React.FC<FloorplanMapProps> = ({
                 (activeIsOpen ? (
                   <button
                     type="button"
+                    disabled={!activeIsSelected && Boolean(activeAddError)}
                     onClick={() => {
                       onToggleBlock(activeBlock);
                       setActiveBlock(null);

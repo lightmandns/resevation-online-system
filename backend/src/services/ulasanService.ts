@@ -65,7 +65,10 @@ export const ulasanService = {
       );
     }
 
-    if (new Date(ctx.jadwal_reservasi).getTime() > Date.now()) {
+    if (
+      ctx.status_reservasi !== 'Selesai' &&
+      new Date(ctx.jadwal_reservasi).getTime() > Date.now()
+    ) {
       throw new ServiceError(
         403,
         'ERR-REV-01',
@@ -112,7 +115,11 @@ export const ulasanService = {
     const paymentOk =
       ctx.dp_confirmed > 0 &&
       (ctx.accepted_order_count === 0 || ctx.pelunasan_confirmed > 0);
-    if (!paymentOk || new Date(ctx.jadwal_reservasi).getTime() > Date.now()) {
+    if (
+      !paymentOk ||
+      (ctx.status_reservasi !== 'Selesai' &&
+        new Date(ctx.jadwal_reservasi).getTime() > Date.now())
+    ) {
       throw new ServiceError(
         403,
         'ERR-REV-01',

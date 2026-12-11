@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   CalendarDays,
   CreditCard,
@@ -37,6 +37,7 @@ const STATUS_FILTERS = [
 
 export const ReservationsPage: React.FC = () => {
   const toast = useToast();
+  const navigate = useNavigate();
   const [items, setItems] = useState<ReservationSummaryItem[]>([]);
   const [meta, setMeta] = useState<PaginationMeta | undefined>();
   const [statusFilter, setStatusFilter] = useState('');
@@ -186,7 +187,8 @@ export const ReservationsPage: React.FC = () => {
             {items.map((r) => (
               <article
                 key={r.reservasi_id}
-                className="surface-card flex flex-col justify-between p-5 transition-all duration-200 hover:-translate-y-0.5 hover:border-gold-300 hover:shadow-card"
+                onClick={() => navigate(`/reservasi/${r.reservasi_id}`)}
+                className="surface-card flex cursor-pointer flex-col justify-between p-5 transition-all duration-200 hover:-translate-y-0.5 hover:border-gold-300 hover:shadow-card"
               >
                 <div>
                   <div className="flex items-start justify-between gap-3 border-b border-cream-200 pb-4">
@@ -250,7 +252,10 @@ export const ReservationsPage: React.FC = () => {
                     )}
                   </div>
 
-                  <div className="flex flex-wrap gap-2">
+                  <div
+                    className="flex flex-wrap gap-2"
+                    onClick={(e) => e.stopPropagation()}
+                  >
                     <Link
                       to={`/reservasi/${r.reservasi_id}`}
                       className="btn-outline px-3.5 py-1.5 text-xs"
@@ -306,7 +311,7 @@ export const ReservationsPage: React.FC = () => {
                       </Link>
                     )}
 
-                    {r.aksi_tersedia.beri_ulasan && (
+                    {r.aksi_tersedia.beri_ulasan ? (
                       <button
                         type="button"
                         onClick={() => {
@@ -319,7 +324,15 @@ export const ReservationsPage: React.FC = () => {
                         <Star className="h-3.5 w-3.5" />
                         Beri Ulasan
                       </button>
-                    )}
+                    ) : r.status === 'Selesai' ? (
+                      <Link
+                        to={`/reservasi/${r.reservasi_id}#ulasan`}
+                        className="btn-outline px-3.5 py-1.5 text-xs"
+                      >
+                        <Star className="h-3.5 w-3.5 fill-gold-400 text-gold-500" />
+                        Lihat Ulasan
+                      </Link>
+                    ) : null}
                   </div>
                 </div>
               </article>

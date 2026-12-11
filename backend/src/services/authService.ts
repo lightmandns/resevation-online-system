@@ -16,6 +16,57 @@ const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const NAME_REGEX = /^[A-Za-zÀ-ÖØ-öø-ÿ\s]+$/;
 const BCRYPT_COST = 12;
 
+const OTP_EXPIRES_MINUTES = 10;
+const OTP_RESEND_COOLDOWN_SECONDS = 60;
+const OTP_MAX_SENDS_PER_HOUR = 5;
+const OTP_MAX_VERIFY_ATTEMPTS = 5;
+const OTP_VERIFY_LOCK_WINDOW_MS = 15 * 60 * 1000;
+
+const otpVerifyAttempts = new Map<string, { count: number; resetAt: number }>();
+
+const checkOtpVerifyLimit = (email: string): void => {
+  const key = email.toLowerCase();
+  const entry = otpVerifyAttempts.get(key);
+  const now = Date.now();
+  if (!entry) return;
+  if (now >= entry.resetAt) {
+    otpVerifyAttempts.delete(key);
+    return;
+  }
+  if (entry.count >= OTP_MAX_VERIFY_ATTEMPTS) {
+    const remainingMinutes = Math.max(1, Math.ceil((entry.resetAt - now) / 60000));
+    throw new ServiceError(
+      429,
+      'ERR-OTP-LOCKED',
+      `Terlalu banyak percobaan verifikasi OTP yang gagal. Coba lagi dalam ${remainingMinutes} menit.`,
+      'otp'
+    );
+  }
+};
+
+const recordFailedOtpVerify = (email: string): number => {
+  const key = email.toLowerCase();
+  const now = Date.now();
+  const existing = otpVerifyAttempts.get(key);
+  if (!existing || now >= existing.resetAt) {
+    otpVerifyAttempts.set(key, { count: 1, resetAt: now + OTP_VERIFY_LOCK_WINDOW_MS });
+    return OTP_MAX_VERIFY_ATTEMPTS - 1;
+  }
+  existing.count += 1;
+  return Math.max(0, OTP_MAX_VERIFY_ATTEMPTS - existing.count);
+};
+
+const clearOtpVerifyAttempts = (email: string): void => {
+  otpVerifyAttempts.delete(email.toLowerCase());
+};
+
+const getRemainingCooldownSeconds = (latestCreatedAt: Date | null): number => {
+  if (!latestCreatedAt) return 0;
+  const elapsedSec = Math.floor((Date.now() - new Date(latestCreatedAt).getTime()) / 1000);
+  if (elapsedSec < 0) return OTP_RESEND_COOLDOWN_SECONDS;
+  return Math.max(0, OTP_RESEND_COOLDOWN_SECONDS - elapsedSec);
+};
+
 const validatePasswordStrength = (password: string, field = 'password'): void => {
   if (
     typeof password !== 'string' ||
@@ -33,8 +84,8 @@ const validatePasswordStrength = (password: string, field = 'password'): void =>
 };
 
 const normalizeWhatsApp = (raw: unknown): string => {
-  const cleaned = String(raw ?? '').replace(/[\s\-()]/g, '').trim();
-  if (!cleaned) {
+  let normalized = String(raw ?? '').replace(/\D/g, '').trim();
+  if (!normalized) {
     throw new ServiceError(
       422,
       'ERR-VAL-02',
@@ -43,12 +94,12 @@ const normalizeWhatsApp = (raw: unknown): string => {
     );
   }
 
-  let normalized = cleaned;
-  if (normalized.startsWith('+')) {
-    normalized = normalized.slice(1);
-  }
   if (normalized.startsWith('0')) {
-    normalized = `62${normalized.slice(1)}`;
+    normalized = `62${normalized.replace(/^0+/, '')}`;
+  } else if (normalized.startsWith('620')) {
+    normalized = `62${normalized.slice(2).replace(/^0+/, '')}`;
+  } else if (normalized.startsWith('8')) {
+    normalized = `62${normalized}`;
   }
 
   if (!/^62\d{8,13}$/.test(normalized)) {
@@ -131,10 +182,28 @@ export const authService = {
 
     const existing = await authRepository.findUserByEmail(email);
     if (existing) {
+      const isUnverifiedAccount = !existing.is_active && !existing.last_login_at;
+      if (isUnverifiedAccount) {
+        const stats = await authRepository.getVerificationOtpStats(existing.user_id, 60);
+        const cooldownRemaining = getRemainingCooldownSeconds(stats.latestCreatedAt);
+        return {
+          id: existing.user_id,
+          nama: existing.full_name,
+          email: existing.email,
+          role: existing.role_name,
+          account_status: 'unverified' as const,
+          requires_verification: true,
+          otp_sent: false,
+          has_active_otp: stats.hasActiveToken,
+          otp_expires_in_minutes: OTP_EXPIRES_MINUTES,
+          resend_cooldown_seconds: cooldownRemaining,
+        };
+      }
+
       throw new ServiceError(
         409,
-        'ERR-REG-01',
-        'Registrasi tidak dapat diproses dengan email tersebut.',
+        'ERR-REG-EXISTS',
+        'Email ini sudah terdaftar dan terverifikasi. Silakan masuk menggunakan akun Anda.',
         'email'
       );
     }
@@ -159,8 +228,7 @@ export const authService = {
       .createHash('sha256')
       .update(`verify:${created.email.toLowerCase()}:${otpCode}`)
       .digest('hex');
-    const expiresMinutes = 10;
-    const expiresAt = new Date(Date.now() + expiresMinutes * 60 * 1000);
+    const expiresAt = new Date(Date.now() + OTP_EXPIRES_MINUTES * 60 * 1000);
 
     await authRepository.invalidateUnusedResetTokens(created.user_id);
     await authRepository.createPasswordResetToken(created.user_id, tokenHash, expiresAt);
@@ -169,7 +237,7 @@ export const authService = {
       toEmail: created.email,
       toName: created.full_name,
       otpCode,
-      expiresMinutes,
+      expiresMinutes: OTP_EXPIRES_MINUTES,
     });
 
     return {
@@ -177,8 +245,12 @@ export const authService = {
       nama: created.full_name,
       email: created.email,
       role: created.role_name,
+      account_status: 'created' as const,
       requires_verification: true,
-      otp_expires_in_minutes: expiresMinutes,
+      otp_sent: true,
+      has_active_otp: true,
+      otp_expires_in_minutes: OTP_EXPIRES_MINUTES,
+      resend_cooldown_seconds: OTP_RESEND_COOLDOWN_SECONDS,
     };
   },
 
@@ -196,16 +268,56 @@ export const authService = {
       throw new ServiceError(422, 'ERR-VAL-02', 'Kode OTP harus berupa 6 digit angka.', 'otp');
     }
 
+    checkOtpVerifyLimit(email);
+
+    const existingUser = await authRepository.findUserByEmail(email);
+    if (existingUser && (existingUser.is_active || existingUser.last_login_at)) {
+      throw new ServiceError(
+        409,
+        'ERR-REG-EXISTS',
+        'Akun dengan email ini sudah terverifikasi. Silakan langsung masuk.',
+        'email'
+      );
+    }
+
     const tokenHash = crypto
       .createHash('sha256')
       .update(`verify:${email}:${otp}`)
       .digest('hex');
-    const tokenRecord = await authRepository.findValidResetToken(tokenHash);
-    if (!tokenRecord) {
+    const tokenRecord = await authRepository.findTokenByHash(tokenHash);
+
+    if (!tokenRecord || !existingUser || tokenRecord.user_id !== existingUser.user_id) {
+      const remaining = recordFailedOtpVerify(email);
       throw new ServiceError(
         422,
         'ERR-VAL-02',
-        'Kode OTP verifikasi tidak valid atau sudah kedaluwarsa.',
+        remaining > 0
+          ? `Kode OTP verifikasi tidak valid. Sisa percobaan: ${remaining} kali.`
+          : 'Kode OTP tidak valid. Batas percobaan tercapai, coba lagi dalam 15 menit.',
+        'otp'
+      );
+    }
+
+    if (tokenRecord.used_at !== null) {
+      const remaining = recordFailedOtpVerify(email);
+      throw new ServiceError(
+        422,
+        'ERR-OTP-REPLACED',
+        remaining > 0
+          ? `Kode OTP lama sudah tidak berlaku karena telah diganti dengan OTP baru atau sudah digunakan. Sisa percobaan: ${remaining} kali.`
+          : 'Kode OTP lama sudah tidak berlaku. Batas percobaan tercapai, coba lagi dalam 15 menit.',
+        'otp'
+      );
+    }
+
+    if (new Date(tokenRecord.expires_at).getTime() <= Date.now()) {
+      const remaining = recordFailedOtpVerify(email);
+      throw new ServiceError(
+        422,
+        'ERR-OTP-EXPIRED',
+        remaining > 0
+          ? `Kode OTP sudah kedaluwarsa. Silakan klik Kirim Ulang Kode OTP. (Sisa percobaan: ${remaining} kali)`
+          : 'Kode OTP sudah kedaluwarsa dan batas percobaan tercapai. Coba lagi dalam 15 menit.',
         'otp'
       );
     }
@@ -214,6 +326,7 @@ export const authService = {
       tokenRecord.token_id,
       tokenRecord.user_id
     );
+    clearOtpVerifyAttempts(email);
 
     const activated = await authRepository.findUserById(tokenRecord.user_id);
     if (!activated) {
@@ -238,25 +351,63 @@ export const authService = {
     await validateEmailDomain(email);
 
     const user = await authRepository.findUserByEmail(email);
-    if (user && !user.is_active && !user.last_login_at) {
-      const otpCode = String(crypto.randomInt(100000, 1000000));
-      const tokenHash = crypto
-        .createHash('sha256')
-        .update(`verify:${user.email.toLowerCase()}:${otpCode}`)
-        .digest('hex');
-      const expiresMinutes = 10;
-      const expiresAt = new Date(Date.now() + expiresMinutes * 60 * 1000);
-
-      await authRepository.invalidateUnusedResetTokens(user.user_id);
-      await authRepository.createPasswordResetToken(user.user_id, tokenHash, expiresAt);
-
-      await sendRegistrationOtpEmail({
-        toEmail: user.email,
-        toName: user.full_name,
-        otpCode,
-        expiresMinutes,
-      });
+    if (!user) {
+      return {
+        resend_cooldown_seconds: OTP_RESEND_COOLDOWN_SECONDS,
+      };
     }
+
+    if (user.is_active || user.last_login_at) {
+      throw new ServiceError(
+        409,
+        'ERR-REG-EXISTS',
+        'Akun dengan email ini sudah terverifikasi. Silakan langsung masuk.',
+        'email'
+      );
+    }
+
+    const stats = await authRepository.getVerificationOtpStats(user.user_id, 60);
+    const cooldownRemaining = getRemainingCooldownSeconds(stats.latestCreatedAt);
+    if (cooldownRemaining > 0) {
+      throw new ServiceError(
+        429,
+        'ERR-OTP-COOLDOWN',
+        `Tunggu ${cooldownRemaining} detik sebelum mengirim ulang kode OTP.`,
+        'otp'
+      );
+    }
+
+    if (stats.sentInWindow >= OTP_MAX_SENDS_PER_HOUR) {
+      throw new ServiceError(
+        429,
+        'ERR-OTP-LIMIT',
+        `Batas pengiriman ulang OTP tercapai (maksimal ${OTP_MAX_SENDS_PER_HOUR} kali dalam 1 jam). Silakan coba lagi nanti.`,
+        'email'
+      );
+    }
+
+    const otpCode = String(crypto.randomInt(100000, 1000000));
+    const tokenHash = crypto
+      .createHash('sha256')
+      .update(`verify:${user.email.toLowerCase()}:${otpCode}`)
+      .digest('hex');
+    const expiresAt = new Date(Date.now() + OTP_EXPIRES_MINUTES * 60 * 1000);
+
+    // Nonaktifkan semua OTP lama agar tidak bisa dipakai lagi setelah OTP baru terbit
+    await authRepository.invalidateUnusedResetTokens(user.user_id);
+    await authRepository.createPasswordResetToken(user.user_id, tokenHash, expiresAt);
+
+    await sendRegistrationOtpEmail({
+      toEmail: user.email,
+      toName: user.full_name,
+      otpCode,
+      expiresMinutes: OTP_EXPIRES_MINUTES,
+    });
+
+    return {
+      resend_cooldown_seconds: OTP_RESEND_COOLDOWN_SECONDS,
+      remaining_resends: Math.max(0, OTP_MAX_SENDS_PER_HOUR - (stats.sentInWindow + 1)),
+    };
   },
 
   /**
@@ -404,9 +555,9 @@ export const authService = {
     });
   },
 
-  /**
+   /**
    * E04 — POST /api/v1/auth/password/forgot
-   * Mengirim kode OTP 6 digit ke email pengguna via Brevo REST API (berlaku 10 menit).
+   * Mengirim kode OTP 6 digit ke email pengguna terdaftar & aktif (berlaku 10 menit).
    */
   async forgotPassword(body: Record<string, unknown>) {
     const email = String(body.email ?? '').trim().toLowerCase();
@@ -422,25 +573,139 @@ export const authService = {
     await validateEmailDomain(email);
 
     const user = await authRepository.findUserByEmail(email);
-    if (user && user.is_active) {
-      const otpCode = String(crypto.randomInt(100000, 1000000));
-      const tokenHash = crypto
-        .createHash('sha256')
-        .update(`${user.email.toLowerCase()}:${otpCode}`)
-        .digest('hex');
-      const expiresMinutes = 10;
-      const expiresAt = new Date(Date.now() + expiresMinutes * 60 * 1000);
-
-      await authRepository.invalidateUnusedResetTokens(user.user_id);
-      await authRepository.createPasswordResetToken(user.user_id, tokenHash, expiresAt);
-
-      await sendPasswordResetOtpEmail({
-        toEmail: user.email,
-        toName: user.full_name,
-        otpCode,
-        expiresMinutes,
-      });
+    if (!user) {
+      throw new ServiceError(
+        404,
+        'ERR-DATA-01',
+        'Email tidak terdaftar. Silakan periksa kembali email Anda atau daftar akun baru.',
+        'email'
+      );
     }
+
+    if (!user.is_active) {
+      if (!user.last_login_at) {
+        throw new ServiceError(
+          403,
+          'ERR-AUTH-04',
+          'Akun dengan email ini belum diverifikasi. Silakan verifikasi email Anda terlebih dahulu.',
+          'email'
+        );
+      }
+      throw new ServiceError(
+        403,
+        'ERR-LOCK-01',
+        'Akun tidak dapat digunakan. Hubungi admin restoran.',
+        'email'
+      );
+    }
+
+    const stats = await authRepository.getVerificationOtpStats(user.user_id, 60);
+    const cooldownRemaining = getRemainingCooldownSeconds(stats.latestCreatedAt);
+    if (cooldownRemaining > 0) {
+      throw new ServiceError(
+        429,
+        'ERR-OTP-COOLDOWN',
+        `Tunggu ${cooldownRemaining} detik sebelum mengirim ulang kode OTP reset password.`,
+        'email'
+      );
+    }
+
+    if (stats.sentInWindow >= OTP_MAX_SENDS_PER_HOUR) {
+      throw new ServiceError(
+        429,
+        'ERR-OTP-LIMIT',
+        `Batas pengiriman OTP tercapai (maksimal ${OTP_MAX_SENDS_PER_HOUR} kali dalam 1 jam). Silakan coba lagi nanti.`,
+        'email'
+      );
+    }
+
+    const otpCode = String(crypto.randomInt(100000, 1000000));
+    const tokenHash = crypto
+      .createHash('sha256')
+      .update(`${user.email.toLowerCase()}:${otpCode}`)
+      .digest('hex');
+    const expiresAt = new Date(Date.now() + OTP_EXPIRES_MINUTES * 60 * 1000);
+
+    await authRepository.invalidateUnusedResetTokens(user.user_id);
+    await authRepository.createPasswordResetToken(user.user_id, tokenHash, expiresAt);
+
+    await sendPasswordResetOtpEmail({
+      toEmail: user.email,
+      toName: user.full_name,
+      otpCode,
+      expiresMinutes: OTP_EXPIRES_MINUTES,
+    });
+
+    return {
+      email: user.email,
+      otp_expires_in_minutes: OTP_EXPIRES_MINUTES,
+      resend_cooldown_seconds: OTP_RESEND_COOLDOWN_SECONDS,
+    };
+  },
+
+  /**
+   * POST /api/v1/auth/password/verify-otp
+   * Verifikasi OTP 6 digit reset password sebelum menampilkan form password baru.
+   */
+  async verifyResetOtp(body: Record<string, unknown>) {
+    const email = String(body.email ?? '').trim().toLowerCase();
+    const otp = String(body.otp ?? '').trim();
+
+    if (!email || !EMAIL_REGEX.test(email)) {
+      throw new ServiceError(422, 'ERR-VAL-01', 'Masukkan alamat email yang valid.', 'email');
+    }
+    if (!/^\d{6}$/.test(otp)) {
+      throw new ServiceError(422, 'ERR-VAL-02', 'Kode OTP harus berupa 6 digit angka.', 'otp');
+    }
+
+    const limitKey = `reset:${email}`;
+    checkOtpVerifyLimit(limitKey);
+
+    const user = await authRepository.findUserByEmail(email);
+    if (!user || !user.is_active) {
+      throw new ServiceError(404, 'ERR-DATA-01', 'Akun tidak ditemukan atau tidak aktif.', 'email');
+    }
+
+    const tokenHash = crypto.createHash('sha256').update(`${email}:${otp}`).digest('hex');
+    const tokenRecord = await authRepository.findTokenByHash(tokenHash);
+
+    if (!tokenRecord || tokenRecord.user_id !== user.user_id) {
+      const remaining = recordFailedOtpVerify(limitKey);
+      throw new ServiceError(
+        422,
+        'ERR-VAL-02',
+        remaining > 0
+          ? `Kode OTP tidak valid. Sisa percobaan: ${remaining} kali.`
+          : 'Kode OTP tidak valid. Batas percobaan tercapai, coba lagi dalam 15 menit.',
+        'otp'
+      );
+    }
+
+    if (tokenRecord.used_at !== null) {
+      const remaining = recordFailedOtpVerify(limitKey);
+      throw new ServiceError(
+        422,
+        'ERR-OTP-REPLACED',
+        remaining > 0
+          ? `Kode OTP lama sudah tidak berlaku karena telah diganti atau digunakan. Sisa percobaan: ${remaining} kali.`
+          : 'Kode OTP lama sudah tidak berlaku. Batas percobaan tercapai, coba lagi dalam 15 menit.',
+        'otp'
+      );
+    }
+
+    if (new Date(tokenRecord.expires_at).getTime() <= Date.now()) {
+      const remaining = recordFailedOtpVerify(limitKey);
+      throw new ServiceError(
+        422,
+        'ERR-OTP-EXPIRED',
+        remaining > 0
+          ? `Kode OTP sudah kedaluwarsa. Silakan kirim ulang kode OTP. (Sisa percobaan: ${remaining} kali)`
+          : 'Kode OTP sudah kedaluwarsa dan batas percobaan tercapai. Coba lagi dalam 15 menit.',
+        'otp'
+      );
+    }
+
+    return { valid: true };
   },
 
   /**
@@ -469,6 +734,9 @@ export const authService = {
       );
     }
 
+    const limitKey = email ? `reset:${email}` : 'reset:token';
+    checkOtpVerifyLimit(limitKey);
+
     const password = String(body.password ?? body.password_baru ?? '');
     validatePasswordStrength(password, 'password');
 
@@ -488,10 +756,13 @@ export const authService = {
     const tokenHash = crypto.createHash('sha256').update(hashPayload).digest('hex');
     const tokenRecord = await authRepository.findValidResetToken(tokenHash);
     if (!tokenRecord) {
+      const remaining = recordFailedOtpVerify(limitKey);
       throw new ServiceError(
         422,
         'ERR-VAL-02',
-        'Kode OTP tidak valid atau sudah kedaluwarsa.',
+        remaining > 0
+          ? `Kode OTP tidak valid atau sudah kedaluwarsa. Sisa percobaan: ${remaining} kali.`
+          : 'Kode OTP tidak valid dan batas percobaan tercapai. Coba lagi dalam 15 menit.',
         isSixDigitOtp ? 'otp' : 'token'
       );
     }
@@ -502,12 +773,13 @@ export const authService = {
       tokenRecord.user_id,
       passwordHash
     );
+    clearOtpVerifyAttempts(limitKey);
 
     if (email) {
       await authRepository.clearFailedLogins(email);
     }
   },
-
+  
   async getProfile(userId: string) {
     if (!isValidUuid(userId)) {
       throw new ServiceError(404, 'ERR-DATA-01', 'Data yang dipilih tidak ditemukan.');
