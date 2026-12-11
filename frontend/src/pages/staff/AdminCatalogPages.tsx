@@ -770,7 +770,6 @@ export const AdminBlocksPage: React.FC = () => {
   const [fasilitas, setFasilitas] = useState('');
   const [fotoUrl, setFotoUrl] = useState('');
   const [fotoFile, setFotoFile] = useState<File | null>(null);
-  const [statusBlok, setStatusBlok] = useState<'Tersedia' | 'Terisi' | 'Waiting'>('Tersedia');
 
   const loadBlocks = useCallback(async () => {
     setLoading(true);
@@ -797,7 +796,6 @@ export const AdminBlocksPage: React.FC = () => {
     setFasilitas('');
     setFotoUrl('');
     setFotoFile(null);
-    setStatusBlok('Tersedia');
     setModalOpen(true);
   };
 
@@ -809,8 +807,6 @@ export const AdminBlocksPage: React.FC = () => {
     setFasilitas(b.fasilitas ?? '');
     setFotoUrl(b.foto_url ?? '');
     setFotoFile(null);
-    const st = b.status_ketersediaan || b.status;
-    setStatusBlok(st === 'Terisi' || st === 'Waiting' ? st : 'Tersedia');
     setModalOpen(true);
   };
 
@@ -823,9 +819,6 @@ export const AdminBlocksPage: React.FC = () => {
       formData.append('kapasitas', String(Number(kapasitas)));
       formData.append('nominal_dp', String(Number(nominalDp)));
       formData.append('fasilitas', fasilitas.trim());
-      if (editing) {
-        formData.append('status_ketersediaan', statusBlok);
-      }
       if (fotoFile) {
         formData.append('foto', fotoFile);
       } else {
@@ -898,7 +891,6 @@ export const AdminBlocksPage: React.FC = () => {
                   <div>
                     <div className="flex items-start justify-between gap-2">
                       <h3 className="font-serif text-lg text-sage-900">{b.kode || b.nama_blok}</h3>
-                      <StatusBadge status={b.status_ketersediaan || b.status} />
                     </div>
                     <p className="mt-1 text-xs text-sage-600">{b.fasilitas || '—'}</p>
                     <p className="mt-2 text-xs font-semibold text-sage-800">
@@ -986,23 +978,6 @@ export const AdminBlocksPage: React.FC = () => {
               />
             </div>
           </div>
-
-          {editing && (
-            <div>
-              <label className="label-field">Status Ketersediaan</label>
-              <select
-                value={statusBlok}
-                onChange={(e) =>
-                  setStatusBlok(e.target.value as 'Tersedia' | 'Terisi' | 'Waiting')
-                }
-                className="input-field"
-              >
-                <option value="Tersedia">Tersedia</option>
-                <option value="Waiting">Waiting</option>
-                <option value="Terisi">Terisi</option>
-              </select>
-            </div>
-          )}
 
           <ImageUploadField
             label="Foto Area Blok Meja (Opsional)"
