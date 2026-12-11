@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { api } from '../../lib/api';
 import { useToast } from '../../context/ToastContext';
-import type { MenuItem, OrderItem } from '../../types/api';
+import type { MenuItem, OrderItem, ReservationDetail } from '../../types/api';
 import {
   formatCurrency,
   getFallbackFoodImage,
@@ -59,12 +59,22 @@ export const PreOrderMenuPage: React.FC = () => {
     setLoading(true);
     setLoadError('');
     try {
-      const [menuRes, orderRes] = await Promise.all([
+      const [detailRes, menuRes, orderRes] = await Promise.all([
+        api.get<ReservationDetail>(`/reservations/${id}`),
         api.get<Array<Partial<MenuItem> & Record<string, unknown>>>('/menus', {
           reservasi_id: id,
         }),
         api.get<{ pesanan: OrderItem[]; estimasi_total: number }>(`/reservations/${id}/orders`),
       ]);
+      const isPelunasanPaid = (detailRes.data?.pembayaran ?? []).some(
+        (p) =>
+          p.jenis === 'Pelunasan' &&
+          (p.status === 'Terkonfirmasi' || p.status_pembayaran === 'Terkonfirmasi')
+      );
+      if (isPelunasanPaid) {
+        setLoadError('Pelunasan menu untuk reservasi ini sudah dibayar. Penambahan menu tidak lagi tersedia.');
+        return;
+      }
       setCatalog((Array.isArray(menuRes.data) ? menuRes.data : []).map(normalizeMenuItem));
       setExistingOrders(orderRes.data?.pesanan ?? []);
       setExistingTotal(Number(orderRes.data?.estimasi_total ?? 0));

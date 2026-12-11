@@ -251,6 +251,53 @@ export const menuRepository = {
     });
   },
 
+  async reactivate(
+    menuId: string,
+    oldRow: MenuRow,
+    data: {
+      nama_menu: string;
+      kategori_menu: string;
+      harga: number;
+      is_available: boolean;
+      minimal_porsi: number;
+      deskripsi: string | null;
+      link_foto_menu: string | null;
+    },
+    actor: AuditActor
+  ): Promise<MenuRow> {
+    const db = await getDb();
+    return db.transaction(async (tx) => {
+      const updated = await tx
+        .update(menus)
+        .set({
+          nama_menu: data.nama_menu,
+          kategori_menu: data.kategori_menu,
+          harga: data.harga,
+          is_available: data.is_available,
+          minimal_porsi: data.minimal_porsi,
+          deskripsi: data.deskripsi,
+          link_foto_menu: data.link_foto_menu,
+          is_active: true,
+          updated_at: sql`SYSDATETIMEOFFSET()`,
+        })
+        .output()
+        .where(eq(menus.menu_id, menuId));
+
+      const newRow = updated[0];
+
+      await insertAuditLogInTx(tx, {
+        actor,
+        actionType: 'UPDATE',
+        resourceType: 'menus',
+        resourceId: menuId,
+        oldValues: oldRow,
+        newValues: newRow,
+      });
+
+      return newRow;
+    });
+  },
+
   async softDelete(menuId: string, oldRow: MenuRow, actor: AuditActor): Promise<void> {
     const db = await getDb();
     await db.transaction(async (tx) => {

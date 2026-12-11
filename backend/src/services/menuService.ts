@@ -253,7 +253,30 @@ export const menuService = {
 
     const existing = await menuRepository.findByName(nama);
     if (existing) {
-      throw new ServiceError(409, 'ERR-VAL-02', 'Nama menu sudah digunakan.', 'nama');
+      if (existing.is_active) {
+        throw new ServiceError(409, 'ERR-VAL-02', 'Nama menu sudah digunakan.', 'nama');
+      }
+
+      const reactivated = await menuRepository.reactivate(
+        existing.menu_id,
+        existing,
+        {
+          nama_menu: nama,
+          kategori_menu: kategori,
+          harga,
+          is_available: tersedia,
+          minimal_porsi: minimalPorsi,
+          deskripsi,
+          link_foto_menu: fotoUrl,
+        },
+        actor
+      );
+
+      if (existing.link_foto_menu && existing.link_foto_menu !== fotoUrl) {
+        await deleteSupabaseObjectByUrl(existing.link_foto_menu);
+      }
+
+      return formatAdminMenu(reactivated);
     }
 
     const created = await menuRepository.create(

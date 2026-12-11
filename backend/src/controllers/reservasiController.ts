@@ -139,17 +139,19 @@ export const listAdminActiveReservations = async (
   res: Response
 ): Promise<void> => {
   // #swagger.tags = ['Reservasi']
-  // #swagger.summary = 'E26: Daftar reservasi berjalan diurutkan dari tanggal terdekat (Admin/Manajer)'
+  // #swagger.summary = 'E26: Daftar reservasi berjalan / semua reservasi (Admin/Manajer)'
   try {
-    const { items, meta } = await reservasiService.listAdminReservations('active', {
+    const mode = String(req.query.scope ?? '').toLowerCase() === 'all' ? 'all' : 'active';
+    const { items, meta } = await reservasiService.listAdminReservations(mode, {
       tanggal: req.query.tanggal,
       nama_pelanggan: req.query.nama_pelanggan,
       status: req.query.status,
+      has_preorder: req.query.has_preorder,
       page: req.query.page,
       per_page: req.query.per_page,
     });
     const message =
-      items.length === 0 ? 'Data tidak ditemukan' : 'Daftar reservasi berjalan berhasil diambil.';
+      items.length === 0 ? 'Data tidak ditemukan' : 'Daftar reservasi berhasil diambil.';
     sendPaginated(res, items, meta, message);
   } catch (error) {
     handleError(res, 'E26 listAdminActiveReservations', error);
@@ -167,6 +169,7 @@ export const listAdminReservationHistory = async (
       tanggal: req.query.tanggal,
       nama_pelanggan: req.query.nama_pelanggan,
       status: req.query.status,
+      has_preorder: req.query.has_preorder,
       page: req.query.page,
       per_page: req.query.per_page,
     });
